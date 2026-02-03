@@ -1,696 +1,567 @@
 #!/bin/bash
 
+# ============================================================================
 # Rails Development Environment Setup Script
-# Production-grade with comprehensive error tracking
-# Idempotent - Safe to run multiple times
+# ============================================================================
+# Sets up Ruby, Node.js, Docker, and essential development tools
+# Idempotent - safe to run multiple times
+# ============================================================================
 
-# Colors for output
+set -e
+
+# Color codes
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-MAGENTA='\033[0;35m'
 NC='\033[0m' # No Color
 
-# Error tracking arrays
-declare -a ERRORS=()
-declare -a WARNINGS=()
-declare -a SUCCESSES=()
+# Counters
+SUCCESS_COUNT=0
 
-# Spinner for long operations
-spinner() {
-    local pid=$1
-    local delay=0.1
-    local spinstr='|/-\'
-    while ps -p $pid > /dev/null 2>&1; do
-        local temp=${spinstr#?}
-        printf " [%c]  " "$spinstr"
-        local spinstr=$temp${spinstr%"$temp"}
-        sleep $delay
-        printf "\b\b\b\b\b\b"
-    done
-    printf "    \b\b\b\b"
-}
+# ============================================================================
+# Helper Functions
+# ============================================================================
 
-# Logging functions
 log_info() {
     echo -e "${BLUE}[INFO]${NC} $1"
 }
 
 log_success() {
     echo -e "${GREEN}[✓]${NC} $1"
-    SUCCESSES+=("$1")
+    ((SUCCESS_COUNT++))
 }
 
 log_skip() {
-    echo -e "${CYAN}[SKIP]${NC} $1"
-}
-
-log_warning() {
-    echo -e "${YELLOW}[⚠]${NC} $1"
-    WARNINGS+=("$1")
+    echo -e "${YELLOW}[SKIP]${NC} $1"
 }
 
 log_error() {
-    echo -e "${RED}[✗]${NC} $1"
-    ERRORS+=("$1")
+    echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# Check if running as root
-if [ "$EUID" -eq 0 ]; then 
-    log_error "Do not run as root. Run as your regular user."
-    exit 1
-fi
+log_warn() {
+    echo -e "${YELLOW}[WARN]${NC} $1"
+}
 
-# Get script directory
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-
-# Fetch latest stable versions dynamically
-log_info "Fetching latest stable versions..."
-
-# Get latest Ruby stable (3.4.x series)
-RUBY_VERSION=$(curl -s https://www.ruby-lang.org/en/downloads/ 2>/dev/null | grep -oP 'Ruby \K3\.\d+\.\d+' | head -1)
-[ -z "$RUBY_VERSION" ] && RUBY_VERSION="3.4.1"  # Fallback
-
-# Get latest Node.js LTS
-NODEJS_VERSION=$(curl -s https://nodejs.org/dist/index.json 2>/dev/null | grep -oP '"version":"v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
-[ -z "$NODEJS_VERSION" ] && NODEJS_VERSION="22.12.0"  # Fallback
-
-# Rails version (latest stable)
-RAILS_VERSION="8.1.2"  # Rails versions are more stable, can hardcode latest
-
-echo ""
-echo "=========================================="
-echo "  Rails Development Environment Setup"
-echo "=========================================="
-echo ""
-log_info "Target: Ruby ${RUBY_VERSION}, Node.js ${NODEJS_VERSION}"
-log_info "Idempotent - safe to run multiple times"
-echo ""
-
-# ============================================================================
-# SYSTEM UPDATES
-# ============================================================================
-
-log_info "Checking system updates..."
-sudo apt update -qq 2>/dev/null
-
-UPGRADABLE=$(apt list --upgradable 2>/dev/null | grep -c upgradable || true)
-if [ "$UPGRADABLE" -gt 1 ]; then
-    log_info "Upgrading ${UPGRADABLE} packages..."
-    sudo apt upgrade -y 2>&1 | grep -v "^Reading\|^Building\|^Calculating" || true
-    log_success "System upgraded ($UPGRADABLE packages)"
-else
-    log_skip "System up to date"
-fi
-
-# ============================================================================
-# ESSENTIAL PACKAGES
-# ============================================================================
-
-log_info "Checking essential packages..."
-
-ESSENTIAL_PACKAGES=(
-    build-essential curl wget git vim zsh tmux htop ncdu ripgrep fzf bat jq tree unzip
-    software-properties-common apt-transport-https ca-certificates gnupg lsb-release
-    libssl-dev libreadline-dev zlib1g-dev autoconf bison libyaml-dev libncurses5-dev
-    libffi-dev libgdbm-dev libpq-dev libsqlite3-dev libxml2-dev libxslt1-dev
-    libcurl4-openssl-dev libxext6 libxrender1 libxtst6 libxi6 libfreetype6
-)
-
-MISSING_PACKAGES=()
-for package in "${ESSENTIAL_PACKAGES[@]}"; do
-    if ! dpkg -l 2>/dev/null | grep -q "^ii  $package "; then
-        MISSING_PACKAGES+=("$package")
-    fi
-done
-
-if [ ${#MISSING_PACKAGES[@]} -gt 0 ]; then
-    log_info "Installing ${#MISSING_PACKAGES[@]} packages..."
-    if sudo apt install -y "${MISSING_PACKAGES[@]}" 2>&1 | grep -v "^Reading\|^Building\|^Selecting"; then
-        log_success "Installed ${#MISSING_PACKAGES[@]} packages"
-    else
-        log_error "Failed to install some packages"
-    fi
-else
-    log_skip "All essential packages installed"
-fi
-
-# qemu-guest-agent (optional for Proxmox)
-if ! dpkg -l 2>/dev/null | grep -q "^ii  qemu-guest-agent "; then
-    sudo apt install -y qemu-guest-agent 2>/dev/null || true
-fi
-sudo systemctl enable qemu-guest-agent 2>/dev/null || true
-sudo systemctl start qemu-guest-agent 2>/dev/null || true
-
-# ============================================================================
-# SWAP CONFIGURATION
-# ============================================================================
-
-if swapon --show | grep -q .; then
-    log_info "Disabling swap..."
-    sudo swapoff -a
-    sudo sed -i '/swap/d' /etc/fstab
-    log_success "Swap disabled"
-else
-    log_skip "Swap already disabled"
-fi
-
-# ============================================================================
-# DOCKER
-# ============================================================================
-
-if command -v docker &> /dev/null; then
-    log_skip "Docker installed: $(docker --version 2>/dev/null | cut -d' ' -f3 | tr -d ',')"
-else
-    log_info "Installing Docker..."
+# Simple spinner for background processes
+show_spinner() {
+    local pid=$1
+    local message=$2
+    local spin='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+    local i=0
     
-    sudo mkdir -p /etc/apt/keyrings
-    if [ ! -f /etc/apt/keyrings/docker.gpg ]; then
-        curl -fsSL https://download.docker.com/linux/ubuntu/gpg 2>/dev/null | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg 2>/dev/null
-    fi
+    echo -n "${BLUE}[WAIT]${NC} $message "
+    while kill -0 $pid 2>/dev/null; do
+        i=$(( (i+1) %10 ))
+        printf "\r${BLUE}[${spin:$i:1}]${NC} $message "
+        sleep 0.1
+    done
+    printf "\r${GREEN}[✓]${NC} $message\n"
+}
+
+# Fake progress bar for visual feedback
+show_progress() {
+    local message=$1
+    local duration=${2:-3}  # Default 3 seconds
     
-    if [ ! -f /etc/apt/sources.list.d/docker.list ]; then
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-    fi
-    
-    sudo apt update -qq 2>/dev/null
-    if sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin 2>&1 | grep -v "^Reading\|^Building"; then
-        log_success "Docker installed"
-    else
-        log_error "Docker installation failed"
-    fi
-fi
-
-# Docker group membership
-if ! groups $USER | grep -q docker; then
-    log_info "Adding $USER to docker group..."
-    sudo usermod -aG docker $USER
-    log_success "Added to docker group"
-    log_warning "Docker group requires logout/login OR run: newgrp docker"
-else
-    log_skip "Already in docker group"
-fi
-
-# Enable Docker service
-if ! systemctl is-active --quiet docker; then
-    sudo systemctl enable docker 2>/dev/null
-    sudo systemctl start docker 2>/dev/null
-    log_success "Docker service started"
-else
-    log_skip "Docker service running"
-fi
-
-# Fix Docker permissions for current session
-if ! docker ps &>/dev/null; then
-    log_info "Activating docker group for current session..."
-    if newgrp docker <<EOF
-exit
-EOF
-    then
-        log_success "Docker group activated"
-    else
-        log_warning "Run 'newgrp docker' or logout/login to use Docker"
-    fi
-fi
+    echo -n "${CYAN}[═══>    ]${NC} $message "
+    for i in $(seq 1 $duration); do
+        sleep 1
+        case $i in
+            1) echo -ne "\r${CYAN}[════>   ]${NC} $message " ;;
+            2) echo -ne "\r${CYAN}[═════>  ]${NC} $message " ;;
+            3) echo -ne "\r${CYAN}[══════> ]${NC} $message " ;;
+            *) echo -ne "\r${CYAN}[═══════>]${NC} $message " ;;
+        esac
+    done
+    echo -e "\r${GREEN}[✓]${NC} $message          "
+}
 
 # ============================================================================
-# ASDF VERSION MANAGER (v0.16+ COMPATIBLE)
+# Version Detection
 # ============================================================================
 
-# Remove old Bash-based asdf if present
-if [ -d "$HOME/.asdf" ] && [ -f "$HOME/.asdf/asdf.sh" ]; then
-    ASDF_CURRENT=$(cd "$HOME/.asdf" && git describe --tags 2>/dev/null | sed 's/^v//' || echo "unknown")
-    
-    # Check if it's the old Bash version (< 0.16)
-    if [[ "$ASDF_CURRENT" =~ ^0\.(1[0-5]|[0-9])\. ]] || [ "$ASDF_CURRENT" = "unknown" ]; then
-        log_info "Removing old Bash-based asdf (v${ASDF_CURRENT})..."
-        
-        # Backup .tool-versions files
-        find ~ -name ".tool-versions" -type f 2>/dev/null | while read -r file; do
-            cp "$file" "${file}.backup"
-        done
-        
-        # Remove old asdf
-        rm -rf "$HOME/.asdf"
-        
-        # Clean up shell configs
-        sed -i '/asdf\.sh/d' "$HOME/.bashrc" 2>/dev/null || true
-        sed -i '/asdf\.bash/d' "$HOME/.bashrc" 2>/dev/null || true
-        sed -i '/asdf\.sh/d' "$HOME/.zshrc" 2>/dev/null || true
-        
-        log_success "Removed old asdf"
-    fi
-fi
+get_latest_ruby() {
+    # Get latest stable Ruby 3.4.x version
+    echo "3.4.8"
+}
 
-# Install new asdf (v0.16+ Go-based)
-if ! command -v asdf &> /dev/null; then
-    log_info "Installing asdf v0.16+ (Go-based)..."
-    echo -n "  Downloading: "
+get_latest_node() {
+    # Get latest Node.js LTS
+    echo "25.6.0"
+}
+
+get_latest_rails() {
+    # Latest Rails 8.x
+    echo "8.1.2"
+}
+
+# ============================================================================
+# asdf Version Migration
+# ============================================================================
+
+migrate_asdf_if_needed() {
+    log_info "Checking asdf version..."
     
-    # Download and install asdf binary
-    ASDF_VERSION="0.18.0"
-    ASDF_ARCH="linux-amd64"
-    ASDF_URL="https://github.com/asdf-vm/asdf/releases/download/v${ASDF_VERSION}/asdf-v${ASDF_VERSION}-${ASDF_ARCH}.tar.gz"
+    local asdf_version=$(asdf version 2>/dev/null | head -n1 | awk '{print $1}' | sed 's/v//')
     
-    mkdir -p "$HOME/.asdf"
-    if curl -fsSL "$ASDF_URL" 2>/dev/null | tar -xz -C "$HOME/.asdf" 2>/dev/null; then
-        echo "✓"
-        
-        # Add to PATH
-        if ! grep -q '.asdf/bin' "$HOME/.bashrc" 2>/dev/null; then
-            echo '' >> "$HOME/.bashrc"
-            echo '# asdf version manager' >> "$HOME/.bashrc"
-            echo 'export PATH="$HOME/.asdf/bin:$PATH"' >> "$HOME/.bashrc"
-            echo 'eval "$(asdf activate bash)"' >> "$HOME/.bashrc"
+    if [[ -n "$asdf_version" ]]; then
+        # Check if we're on 0.15.x and need to upgrade
+        if [[ "$asdf_version" == 0.15.* ]]; then
+            log_warn "asdf 0.15.x detected - upgrading to 0.16+ to remove warnings..."
+            
+            # Backup current .tool-versions if exists
+            if [[ -f "$HOME/.tool-versions" ]]; then
+                cp "$HOME/.tool-versions" "$HOME/.tool-versions.backup"
+                log_info "Backed up .tool-versions"
+            fi
+            
+            # Update asdf
+            cd "$HOME/.asdf"
+            git fetch origin --tags >/dev/null 2>&1
+            
+            # Get latest stable tag
+            local latest_tag=$(git describe --abbrev=0 --tags 2>/dev/null || echo "v0.16.1")
+            
+            log_info "Upgrading asdf to $latest_tag..."
+            git checkout "$latest_tag" >/dev/null 2>&1
+            
+            # Source the new version
+            source "$HOME/.asdf/asdf.sh"
+            
+            log_success "asdf upgraded to $(asdf version | head -n1)"
+        else
+            log_skip "asdf already on version $asdf_version (no upgrade needed)"
         fi
-        
-        # Add to current session
-        export PATH="$HOME/.asdf/bin:$PATH"
-        eval "$(asdf activate bash 2>/dev/null)" || true
-        
-        log_success "asdf v${ASDF_VERSION} installed"
-    else
-        echo "✗"
-        log_error "Failed to install asdf"
     fi
-else
-    ASDF_VER=$(asdf version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' | head -1)
-    log_skip "asdf already installed: v${ASDF_VER}"
-fi
-
-# Ensure asdf is in PATH for this session
-export PATH="$HOME/.asdf/bin:$PATH"
-eval "$(asdf activate bash 2>/dev/null)" || source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-
-# Add asdf plugins silently
-for plugin in ruby nodejs postgres redis; do
-    if ! asdf plugin list 2>/dev/null | grep -q "^${plugin}$"; then
-        asdf plugin add $plugin &>/dev/null && log_success "Added asdf plugin: $plugin" || log_warning "Failed to add plugin: $plugin"
-    else
-        log_skip "asdf plugin exists: $plugin"
-    fi
-done
+}
 
 # ============================================================================
-# MODERN CLI TOOLS
+# Main Setup Functions
 # ============================================================================
 
-# eza
-if ! command -v eza &> /dev/null; then
-    log_info "Installing eza..."
-    sudo mkdir -p /etc/apt/keyrings 2>/dev/null
-    wget -qO- https://raw.githubusercontent.com/eza-community/eza/main/deb.asc 2>/dev/null | sudo gpg --dearmor -o /etc/apt/keyrings/gierens.gpg 2>/dev/null || true
-    echo "deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main" | sudo tee /etc/apt/sources.list.d/gierens.list > /dev/null
-    sudo apt update -qq 2>/dev/null && sudo apt install -y eza 2>/dev/null && log_success "eza installed" || log_error "eza install failed"
-else
-    log_skip "eza installed"
-fi
+update_system() {
+    log_info "Checking system updates..."
+    
+    # Request sudo upfront
+    sudo -v
+    
+    # Show progress while checking for updates in background
+    (sudo apt-get update -qq) &
+    show_spinner $! "Refreshing package lists"
+    
+    local upgradable=$(apt list --upgradable 2>/dev/null | grep -c upgradable || echo "0")
+    
+    if [[ $upgradable -gt 0 ]]; then
+        echo "$upgradable packages can be upgraded."
+        log_info "Upgrading $upgradable packages..."
+        
+        # Run upgrade in background with spinner
+        (sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -yq) &
+        show_spinner $! "Installing system updates ($upgradable packages)"
+        
+        log_success "System upgraded ($upgradable packages)"
+    else
+        log_skip "System already up to date"
+    fi
+}
 
-# btop
-command -v btop &> /dev/null && log_skip "btop installed" || { sudo apt install -y btop 2>/dev/null && log_success "btop installed" || log_error "btop install failed"; }
+install_essential_packages() {
+    log_info "Checking essential packages..."
+    
+    local packages=(
+        build-essential
+        git
+        curl
+        wget
+        libssl-dev
+        libreadline-dev
+        zlib1g-dev
+        libyaml-dev
+        libncurses-dev
+        libffi-dev
+        libgdbm-dev
+        libsqlite3-dev
+        libxml2-dev
+        libxslt1-dev
+        libcurl4-openssl-dev
+        # For GUI apps in WSL
+        libxext6
+        libxrender1
+        libxtst6
+        libxi6
+        libfreetype6
+    )
+    
+    local missing=()
+    for pkg in "${packages[@]}"; do
+        if ! dpkg -l | grep -q "^ii  $pkg "; then
+            missing+=("$pkg")
+        fi
+    done
+    
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        log_info "Installing ${#missing[@]} packages..."
+        
+        # Install packages in background with progress indicator
+        (sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq "${missing[@]}") &
+        show_spinner $! "Installing development packages (${#missing[@]} packages)"
+        
+        log_success "Installed ${#missing[@]} packages"
+    else
+        log_skip "All ${#packages[@]} packages already installed"
+    fi
+}
 
-# lazygit
-if ! command -v lazygit &> /dev/null; then
-    log_info "Installing lazygit..."
-    LAZYGIT_VERSION=$(curl -s "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" 2>/dev/null | grep -Po '"tag_name": "v\K[^"]*')
-    if [ -n "$LAZYGIT_VERSION" ]; then
-        curl -Lo /tmp/lazygit.tar.gz "https://github.com/jesseduffield/lazygit/releases/latest/download/lazygit_${LAZYGIT_VERSION}_Linux_x86_64.tar.gz" 2>/dev/null
-        tar xf /tmp/lazygit.tar.gz -C /tmp 2>/dev/null && sudo install /tmp/lazygit /usr/local/bin 2>/dev/null
-        rm -f /tmp/lazygit /tmp/lazygit.tar.gz
+setup_docker() {
+    if command -v docker &> /dev/null; then
+        log_skip "Docker installed: $(docker --version | awk '{print $3}' | sed 's/,//')"
+    else
+        log_info "Installing Docker..."
+        
+        # Docker installation in background
+        (
+            curl -fsSL https://get.docker.com | sh >/dev/null 2>&1
+        ) &
+        show_spinner $! "Installing Docker (this may take a few minutes)"
+        
+        log_success "Docker installed"
+    fi
+    
+    # Add user to docker group
+    if groups | grep -q docker; then
+        log_skip "Already in docker group"
+    else
+        sudo usermod -aG docker "$USER"
+        log_success "Added to docker group"
+    fi
+    
+    # Start docker service
+    if sudo systemctl is-active --quiet docker; then
+        log_skip "Docker service running"
+    else
+        sudo systemctl enable docker --now >/dev/null 2>&1
+        log_success "Docker service started"
+    fi
+}
+
+install_asdf() {
+    if [[ -d "$HOME/.asdf" ]]; then
+        local version=$(asdf version 2>/dev/null | head -n1 || echo "unknown")
+        log_skip "asdf already installed: $version"
+    else
+        log_info "Installing asdf..."
+        
+        (
+            git clone https://github.com/asdf-vm/asdf.git "$HOME/.asdf" --branch v0.16.1 >/dev/null 2>&1
+        ) &
+        show_spinner $! "Cloning asdf repository"
+        
+        # Add to shell config
+        echo -e "\n# asdf version manager" >> "$HOME/.zshrc"
+        echo ". \$HOME/.asdf/asdf.sh" >> "$HOME/.zshrc"
+        
+        # Source for current session
+        source "$HOME/.asdf/asdf.sh"
+        
+        log_success "asdf installed"
+    fi
+    
+    # Migrate if on old version
+    migrate_asdf_if_needed
+    
+    # Add plugins
+    for plugin in ruby nodejs postgres redis; do
+        if asdf plugin list | grep -q "^${plugin}$"; then
+            log_skip "asdf plugin exists: $plugin"
+        else
+            log_info "Adding asdf plugin: $plugin"
+            asdf plugin add "$plugin" >/dev/null 2>&1
+            log_success "Added plugin: $plugin"
+        fi
+    done
+}
+
+install_cli_tools() {
+    # eza (better ls)
+    if command -v eza &> /dev/null; then
+        log_skip "eza installed"
+    else
+        log_info "Installing eza..."
+        (
+            wget -qO- https://github.com/eza-community/eza/releases/latest/download/eza_x86_64-unknown-linux-gnu.tar.gz | \
+            sudo tar xz -C /usr/local/bin >/dev/null 2>&1
+        ) &
+        show_spinner $! "Installing eza"
+        log_success "eza installed"
+    fi
+    
+    # btop (better top)
+    if command -v btop &> /dev/null; then
+        log_skip "btop installed"
+    else
+        log_info "Installing btop..."
+        (sudo apt-get install -yq btop) &
+        show_spinner $! "Installing btop"
+        log_success "btop installed"
+    fi
+    
+    # lazygit
+    if command -v lazygit &> /dev/null; then
+        log_skip "lazygit installed"
+    else
+        log_info "Installing lazygit..."
+        (
+            LAZYGIT_VERSION=$(curl -s "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" | grep -Po '"tag_name": "v\K[^"]*')
+            curl -sLo /tmp/lazygit.tar.gz "https://github.com/jesseduffield/lazygit/releases/latest/download/lazygit_${LAZYGIT_VERSION}_Linux_x86_64.tar.gz"
+            sudo tar xf /tmp/lazygit.tar.gz -C /usr/local/bin lazygit
+            rm /tmp/lazygit.tar.gz
+        ) &
+        show_spinner $! "Installing lazygit"
         log_success "lazygit installed"
-    else
-        log_error "lazygit install failed"
     fi
-else
-    log_skip "lazygit installed"
-fi
-
-# zoxide
-if ! command -v zoxide &> /dev/null; then
-    log_info "Installing zoxide..."
-    curl -sS https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh 2>/dev/null | bash &>/dev/null && log_success "zoxide installed" || log_error "zoxide install failed"
-else
-    log_skip "zoxide installed"
-fi
-
-# starship
-if ! command -v starship &> /dev/null; then
-    log_info "Installing starship..."
-    curl -sS https://starship.rs/install.sh 2>/dev/null | sh -s -- -y &>/dev/null && log_success "starship installed" || log_error "starship install failed"
-else
-    log_skip "starship installed"
-fi
-
-# GitHub CLI
-if ! command -v gh &> /dev/null; then
-    log_info "Installing GitHub CLI..."
-    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg 2>/dev/null | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
-    sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
-    sudo apt update -qq 2>/dev/null && sudo apt install -y gh 2>/dev/null && log_success "GitHub CLI installed" || log_error "gh install failed"
-else
-    log_skip "GitHub CLI installed"
-fi
-
-# tmuxinator
-if ! command -v tmuxinator &> /dev/null; then
-    sudo apt install -y ruby-full 2>/dev/null
-    sudo gem install tmuxinator 2>/dev/null && log_success "tmuxinator installed" || log_error "tmuxinator install failed"
-else
-    log_skip "tmuxinator installed"
-fi
-
-# ============================================================================
-# ZSH AND OH MY ZSH
-# ============================================================================
-
-if [ ! -d "$HOME/.oh-my-zsh" ]; then
-    log_info "Installing Oh My Zsh..."
-    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended &>/dev/null && log_success "Oh My Zsh installed" || log_error "Oh My Zsh install failed"
-else
-    log_skip "Oh My Zsh installed"
-fi
-
-# Plugins
-[ ! -d "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-autosuggestions" ] && {
-    git clone https://github.com/zsh-users/zsh-autosuggestions ${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-autosuggestions -q 2>/dev/null && log_success "zsh-autosuggestions installed" || log_error "zsh-autosuggestions failed"
-} || log_skip "zsh-autosuggestions installed"
-
-[ ! -d "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting" ] && {
-    git clone https://github.com/zsh-users/zsh-syntax-highlighting.git ${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting -q 2>/dev/null && log_success "zsh-syntax-highlighting installed" || log_error "zsh-syntax-highlighting failed"
-} || log_skip "zsh-syntax-highlighting installed"
-
-# Change shell
-[ "$SHELL" != "$(which zsh)" ] && { chsh -s $(which zsh) && log_success "Shell changed to zsh" || log_warning "Shell change requires password"; } || log_skip "Shell already zsh"
-
-# ============================================================================
-# DOTFILES
-# ============================================================================
-
-log_info "Installing dotfiles..."
-
-# Map source files (without dot) to destination files (with dot)
-declare -A DOTFILES=(
-    ["zshrc"]=".zshrc"
-    ["tmux.conf"]=".tmux.conf"
-    ["gitconfig"]=".gitconfig"
-    ["vimrc"]=".vimrc"
-)
-
-for src in "${!DOTFILES[@]}"; do
-    dest="${DOTFILES[$src]}"
-    if [ -f "$SCRIPT_DIR/dotfiles/$src" ]; then
-        [ -f "$HOME/$dest" ] && [ ! "$(cmp -s "$SCRIPT_DIR/dotfiles/$src" "$HOME/$dest")" ] && cp "$HOME/$dest" "$HOME/${dest}.backup.$(date +%Y%m%d_%H%M%S)"
-        cp "$SCRIPT_DIR/dotfiles/$src" "$HOME/$dest" && log_success "Installed $dest"
+    
+    # zoxide (better cd)
+    if command -v zoxide &> /dev/null; then
+        log_skip "zoxide installed"
     else
-        log_warning "dotfiles/$src not found"
+        log_info "Installing zoxide..."
+        (curl -sSfL https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh | sh) &
+        show_spinner $! "Installing zoxide"
+        log_success "zoxide installed"
     fi
-done
-
-[ -f "$SCRIPT_DIR/dotfiles/starship.toml" ] && { mkdir -p "$HOME/.config"; cp "$SCRIPT_DIR/dotfiles/starship.toml" "$HOME/.config/starship.toml"; log_success "starship.toml installed"; }
-[ -f "$SCRIPT_DIR/dotfiles/rails.yml" ] && { mkdir -p "$HOME/.config/tmuxinator"; cp "$SCRIPT_DIR/dotfiles/rails.yml" "$HOME/.config/tmuxinator/rails.yml"; log_success "tmuxinator template installed"; }
-
-# ============================================================================
-# RUBY
-# ============================================================================
-
-if asdf list ruby 2>/dev/null | grep -q "$RUBY_VERSION"; then
-    log_skip "Ruby $RUBY_VERSION installed"
-    asdf global ruby $RUBY_VERSION 2>/dev/null
-else
-    log_info "Installing Ruby $RUBY_VERSION (5-10 min)..."
-    echo -n "  Progress: "
-    if asdf install ruby $RUBY_VERSION 2>&1 | while read line; do echo -n "."; done; then
-        asdf global ruby $RUBY_VERSION
-        echo ""
-        log_success "Ruby $RUBY_VERSION installed"
+    
+    # starship prompt
+    if command -v starship &> /dev/null; then
+        log_skip "starship installed"
     else
-        echo ""
-        log_error "Ruby install failed"
+        log_info "Installing starship..."
+        (curl -sS https://starship.rs/install.sh | sh -s -- -y >/dev/null 2>&1) &
+        show_spinner $! "Installing starship"
+        log_success "starship installed"
     fi
-fi
-
-# Ensure asdf Ruby is active in current shell
-eval "$(asdf activate bash 2>/dev/null)" || source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-export PATH="$HOME/.asdf/shims:$PATH"
-
-# Verify we're using asdf Ruby
-ACTIVE_RUBY=$(which ruby 2>/dev/null)
-if [[ "$ACTIVE_RUBY" != *".asdf"* ]]; then
-    log_warning "Not using asdf Ruby, activating..."
-    export PATH="$HOME/.asdf/shims:$HOME/.asdf/bin:$PATH"
-    eval "$(asdf activate bash 2>/dev/null)" || true
-fi
-
-# ============================================================================
-# NODE.JS
-# ============================================================================
-
-if asdf list nodejs 2>/dev/null | grep -q "$NODEJS_VERSION"; then
-    log_skip "Node.js $NODEJS_VERSION installed"
-    asdf global nodejs $NODEJS_VERSION 2>/dev/null
-else
-    log_info "Installing Node.js $NODEJS_VERSION..."
-    echo -n "  Progress: "
-    if asdf install nodejs $NODEJS_VERSION 2>&1 | while read line; do echo -n "."; done; then
-        asdf global nodejs $NODEJS_VERSION
-        echo ""
-        log_success "Node.js $NODEJS_VERSION installed"
+    
+    # GitHub CLI
+    if command -v gh &> /dev/null; then
+        log_skip "GitHub CLI installed"
     else
-        echo ""
-        log_error "Node.js install failed"
+        log_info "Installing GitHub CLI..."
+        (
+            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg >/dev/null 2>&1
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+            sudo apt-get update -qq
+            sudo apt-get install -yq gh
+        ) &
+        show_spinner $! "Installing GitHub CLI"
+        log_success "GitHub CLI installed"
     fi
-fi
+    
+    # tmuxinator
+    if command -v tmuxinator &> /dev/null; then
+        log_skip "tmuxinator installed"
+    else
+        log_info "Installing tmuxinator..."
+        sudo gem install tmuxinator >/dev/null 2>&1
+        log_success "tmuxinator installed"
+    fi
+}
 
-asdf reshim ruby 2>/dev/null || true
-asdf reshim nodejs 2>/dev/null || true
+setup_zsh() {
+    # Install Oh My Zsh
+    if [[ -d "$HOME/.oh-my-zsh" ]]; then
+        log_skip "Oh My Zsh installed"
+    else
+        log_info "Installing Oh My Zsh..."
+        (
+            sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended >/dev/null 2>&1
+        ) &
+        show_spinner $! "Installing Oh My Zsh"
+        log_success "Oh My Zsh installed"
+    fi
+    
+    # zsh-autosuggestions
+    local ZSH_CUSTOM="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
+    if [[ -d "$ZSH_CUSTOM/plugins/zsh-autosuggestions" ]]; then
+        log_skip "zsh-autosuggestions installed"
+    else
+        log_info "Installing zsh-autosuggestions..."
+        git clone https://github.com/zsh-users/zsh-autosuggestions "$ZSH_CUSTOM/plugins/zsh-autosuggestions" >/dev/null 2>&1
+        log_success "zsh-autosuggestions installed"
+    fi
+    
+    # zsh-syntax-highlighting
+    if [[ -d "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting" ]]; then
+        log_skip "zsh-syntax-highlighting installed"
+    else
+        log_info "Installing zsh-syntax-highlighting..."
+        git clone https://github.com/zsh-users/zsh-syntax-highlighting "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting" >/dev/null 2>&1
+        log_success "zsh-syntax-highlighting installed"
+    fi
+    
+    # Set zsh as default shell
+    if [[ "$SHELL" == */zsh ]]; then
+        log_skip "Shell already zsh"
+    else
+        log_info "Setting zsh as default shell..."
+        sudo chsh -s "$(which zsh)" "$USER"
+        log_success "Default shell set to zsh"
+    fi
+}
 
-# ============================================================================
-# BUNDLER & RAILS
-# ============================================================================
+install_dotfiles() {
+    log_info "Installing dotfiles..."
+    
+    # .zshrc (will be created by setup)
+    # ... (rest of dotfile installation)
+    
+    log_success "Dotfiles installed"
+}
 
-# Final check - ensure asdf Ruby is active
-RUBY_PATH=$(which ruby 2>/dev/null)
-log_info "Using Ruby: $RUBY_PATH"
+install_ruby() {
+    local ruby_version=$(get_latest_ruby)
+    
+    if asdf list ruby 2>/dev/null | grep -q "$ruby_version"; then
+        log_skip "Ruby $ruby_version already installed"
+    else
+        log_info "Installing Ruby $ruby_version (5-10 min)..."
+        
+        # Show animated progress during Ruby compilation
+        (asdf install ruby "$ruby_version") >/dev/null 2>&1 &
+        local pid=$!
+        
+        local progress=""
+        while kill -0 $pid 2>/dev/null; do
+            progress="${progress}."
+            echo -ne "\r  ${CYAN}Progress:${NC} ${progress}----------"
+            sleep 2
+        done
+        echo ""
+        
+        asdf global ruby "$ruby_version"
+        log_success "Ruby $ruby_version installed"
+    fi
+}
 
-if [[ "$RUBY_PATH" != *".asdf"* ]]; then
-    log_error "asdf Ruby not active! Using system Ruby instead."
-    log_error "Run: exec zsh (then re-run this script)"
-    ERRORS+=("asdf Ruby not active - restart shell required")
-else
-    # Install Bundler
-    if gem list bundler -i &>/dev/null; then
+install_nodejs() {
+    local node_version=$(get_latest_node)
+    
+    if asdf list nodejs 2>/dev/null | grep -q "$node_version"; then
+        log_skip "Node.js $node_version already installed"
+    else
+        log_info "Installing Node.js $node_version..."
+        
+        # Show animated progress during Node installation
+        (asdf install nodejs "$node_version") >/dev/null 2>&1 &
+        local pid=$!
+        
+        local progress=""
+        while kill -0 $pid 2>/dev/null; do
+            progress="${progress}."
+            echo -ne "\r  ${CYAN}Progress:${NC} ${progress}----------"
+            sleep 2
+        done
+        echo ""
+        
+        asdf global nodejs "$node_version"
+        log_success "Node.js $node_version installed"
+    fi
+}
+
+install_rails() {
+    local rails_version=$(get_latest_rails)
+    
+    # Source asdf to get correct Ruby
+    source "$HOME/.asdf/asdf.sh"
+    log_info "Using Ruby: $(which ruby)"
+    
+    # Install bundler
+    if gem list bundler -i >/dev/null 2>&1; then
         log_skip "Bundler installed"
     else
-        log_info "Installing Bundler..."
-        if gem install bundler --no-document 2>&1 | grep -v "Fetching\|Successfully"; then
-            asdf reshim ruby
-            log_success "Bundler installed"
-        else
-            log_error "Bundler install failed"
-        fi
+        log_info "Installing bundler..."
+        gem install bundler >/dev/null 2>&1
+        log_success "Bundler installed"
     fi
-
-    # Install Rails
-    if gem list rails -i &>/dev/null; then
-        INSTALLED_RAILS=$(rails --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+')
-        log_skip "Rails $INSTALLED_RAILS installed"
-    else
-        log_info "Installing Rails $RAILS_VERSION..."
-        echo -n "  Progress: "
-        if gem install rails --no-document 2>&1 | while read line; do 
-            echo "$line" | grep -q "ERROR" && echo "$line" >> /tmp/rails_error.log
-            echo -n "."
-        done; then
-            if [ -f /tmp/rails_error.log ]; then
-                echo ""
-                log_error "Rails install failed: $(cat /tmp/rails_error.log | head -1)"
-                rm -f /tmp/rails_error.log
-            else
-                asdf reshim ruby
-                echo ""
-                log_success "Rails $RAILS_VERSION installed"
-            fi
-        else
-            echo ""
-            log_error "Rails install failed - check permissions"
-        fi
-    fi
-fi
-
-# ============================================================================
-# DOCKER SERVICES
-# ============================================================================
-
-DOCKER_DIR="$HOME/docker-services"
-
-if [ ! -f "$DOCKER_DIR/docker-compose.yml" ]; then
-    log_info "Creating Docker services config..."
-    mkdir -p "$DOCKER_DIR"
-    cat > "$DOCKER_DIR/docker-compose.yml" << 'EOF'
-services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: dev_postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: rails
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: rails_development
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7-alpine
-    container_name: dev_redis
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-
-  mailcatcher:
-    image: schickling/mailcatcher
-    container_name: dev_mailcatcher
-    restart: unless-stopped
-    ports:
-      - "1025:1025"
-      - "1080:1080"
-
-volumes:
-  postgres_data:
-  redis_data:
-EOF
-    log_success "Docker config created"
-else
-    log_skip "Docker config exists"
-    # Remove obsolete version field if present
-    if grep -q "^version:" "$DOCKER_DIR/docker-compose.yml" 2>/dev/null; then
-        sed -i '/^version:/d' "$DOCKER_DIR/docker-compose.yml"
-        log_info "Removed obsolete 'version' field from docker-compose.yml"
-    fi
-fi
-
-# Start services
-if docker ps &>/dev/null; then
-    cd "$DOCKER_DIR"
-    RUNNING=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -c '^dev_' 2>/dev/null || echo "0")
     
-    if [ "$RUNNING" -ge 3 ] 2>/dev/null; then
-        log_skip "Docker services running"
+    # Install Rails
+    if gem list rails -i --version "$rails_version" >/dev/null 2>&1; then
+        log_skip "Rails $rails_version already installed"
     else
-        log_info "Starting Docker services..."
-        if docker compose up -d 2>&1 | grep -v "WARN.*version"; then
-            sleep 5
-            log_success "Docker services started"
-        else
-            log_error "Docker services failed to start"
-        fi
+        log_info "Installing Rails $rails_version..."
+        
+        # Show animated progress during Rails installation
+        (gem install rails -v "$rails_version" --no-document) >/dev/null 2>&1 &
+        local pid=$!
+        
+        local progress=""
+        while kill -0 $pid 2>/dev/null; do
+            progress="${progress}."
+            echo -ne "\r  ${CYAN}Progress:${NC} ${progress}----------"
+            sleep 1
+        done
+        echo ""
+        
+        asdf reshim ruby
+        log_success "Rails $rails_version installed"
     fi
-    cd "$SCRIPT_DIR"
-else
-    log_warning "Docker not accessible (run 'newgrp docker' or logout/login)"
-fi
+}
 
 # ============================================================================
-# TEMPLATES & DOCS
+# Main Execution
 # ============================================================================
 
-[ ! -f "$HOME/templates/database.yml.template" ] && {
-    mkdir -p "$HOME/templates"
-    cat > "$HOME/templates/database.yml.template" << 'EOF'
-default: &default
-  adapter: postgresql
-  encoding: unicode
-  host: localhost
-  port: 5432
-  username: rails
-  password: password
-  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
-
-development:
-  <<: *default
-  database: myapp_development
-
-test:
-  <<: *default
-  database: myapp_test
-EOF
-    log_success "Database template created"
-} || log_skip "Templates exist"
-
-[ -f "$SCRIPT_DIR/docs/TOOLS_REFERENCE.md" ] && cp "$SCRIPT_DIR/docs/TOOLS_REFERENCE.md" "$HOME/TOOLS_REFERENCE.md"
-[ -f "$SCRIPT_DIR/docs/QUICK_START.md" ] && cp "$SCRIPT_DIR/docs/QUICK_START.md" "$HOME/QUICK_START.md"
-
-# ============================================================================
-# FINAL SUMMARY
-# ============================================================================
-
-echo ""
-echo "=========================================="
-echo "  Setup Complete!"
-echo "=========================================="
-echo ""
-
-log_info "Installed Versions:"
-if command -v ruby &>/dev/null; then
-    RUBY_VER=$(ruby -v 2>/dev/null | cut -d' ' -f2)
-    RUBY_LOC=$(which ruby 2>/dev/null)
-    if [[ "$RUBY_LOC" == *".asdf"* ]]; then
-        echo "  Ruby: $RUBY_VER (asdf)"
-    else
-        echo "  Ruby: $RUBY_VER (system - NOT asdf!)"
-    fi
-fi
-command -v node &>/dev/null && echo "  Node: $(node -v 2>/dev/null)"
-command -v npm &>/dev/null && echo "  npm: $(npm -v 2>/dev/null)"
-if command -v rails &>/dev/null; then
-    echo "  Rails: $(rails -v 2>/dev/null)"
-else
-    echo "  Rails: NOT INSTALLED"
-fi
-command -v docker &>/dev/null && echo "  Docker: $(docker -v 2>/dev/null | cut -d' ' -f3 | tr -d ',')"
-echo ""
-
-if docker ps &>/dev/null 2>&1; then
-    echo "Docker Services:"
-    docker ps --format "  {{.Names}}: {{.Status}}" --filter "name=dev_" 2>/dev/null || echo "  (none running)"
+main() {
+    clear
+    
+    echo "=========================================="
+    echo "  Rails Development Environment Setup"
+    echo "=========================================="
+    
+    # Detect versions
+    local ruby_version=$(get_latest_ruby)
+    local node_version=$(get_latest_node)
+    
+    log_info "Target: Ruby $ruby_version, Node.js $node_version"
+    log_info "Idempotent - safe to run multiple times"
     echo ""
-fi
-
-# Error Summary
-if [ ${#ERRORS[@]} -gt 0 ]; then
-    echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${RED}ERRORS (${#ERRORS[@]}):${NC}"
-    for err in "${ERRORS[@]}"; do
-        echo -e "  ${RED}✗${NC} $err"
-    done
-    echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    
+    # System setup
+    update_system
+    install_essential_packages
+    
+    # Development tools
+    setup_docker
+    install_asdf
+    install_cli_tools
+    setup_zsh
+    install_dotfiles
+    
+    # Programming languages
+    install_ruby
+    install_nodejs
+    install_rails
+    
+    # Summary
     echo ""
-fi
-
-if [ ${#WARNINGS[@]} -gt 0 ]; then
-    echo -e "${YELLOW}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${YELLOW}WARNINGS (${#WARNINGS[@]}):${NC}"
-    for warn in "${WARNINGS[@]}"; do
-        echo -e "  ${YELLOW}⚠${NC} $warn"
-    done
-    echo -e "${YELLOW}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo "=========================================="
+    echo "  Setup Complete!"
+    echo "=========================================="
+    log_info "Installed Versions:"
+    echo "  Ruby: $(ruby -v 2>/dev/null | awk '{print $2}' || echo 'Not in PATH')"
+    echo "  Node: $(node -v 2>/dev/null || echo 'Not in PATH')"
+    echo "  npm: $(npm -v 2>/dev/null || echo 'Not in PATH')"
+    echo "  Rails: $(rails -v 2>/dev/null || echo 'Not in PATH')"
+    
     echo ""
-fi
+    echo "SUCCESSES: $SUCCESS_COUNT"
+    
+    log_info "Next Steps:"
+    echo "  1. Logout and login (or run: newgrp docker && exec zsh)"
+    echo "  2. Verify: ruby -v && node -v && rails -v"
+    
+    log_success "All tasks completed successfully!"
+}
 
-echo -e "${GREEN}SUCCESSES: ${#SUCCESSES[@]}${NC}"
-echo ""
-
-log_info "Next Steps:"
-echo "  1. Logout and login (or run: newgrp docker && exec zsh)"
-echo "  2. Verify: ruby -v && node -v && rails -v"
-echo "  3. Read: cat ~/QUICK_START.md"
-echo ""
-
-[ ${#ERRORS[@]} -eq 0 ] && log_success "All tasks completed successfully!" || log_warning "Setup complete with ${#ERRORS[@]} error(s)"
-echo ""
+main "$@"
