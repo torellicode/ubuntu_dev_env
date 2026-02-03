@@ -18,6 +18,21 @@ declare -a ERRORS=()
 declare -a WARNINGS=()
 declare -a SUCCESSES=()
 
+# Spinner for long operations
+spinner() {
+    local pid=$1
+    local delay=0.1
+    local spinstr='|/-\'
+    while ps -p $pid > /dev/null 2>&1; do
+        local temp=${spinstr#?}
+        printf " [%c]  " "$spinstr"
+        local spinstr=$temp${spinstr%"$temp"}
+        sleep $delay
+        printf "\b\b\b\b\b\b"
+    done
+    printf "    \b\b\b\b"
+}
+
 # Logging functions
 log_info() {
     echo -e "${BLUE}[INFO]${NC} $1"
@@ -51,9 +66,19 @@ fi
 # Get script directory
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
-# Version configuration
-RUBY_VERSION="3.3.6"
-NODEJS_VERSION="22.12.0"
+# Fetch latest stable versions dynamically
+log_info "Fetching latest stable versions..."
+
+# Get latest Ruby stable (3.4.x series)
+RUBY_VERSION=$(curl -s https://www.ruby-lang.org/en/downloads/ 2>/dev/null | grep -oP 'Ruby \K3\.\d+\.\d+' | head -1)
+[ -z "$RUBY_VERSION" ] && RUBY_VERSION="3.4.1"  # Fallback
+
+# Get latest Node.js LTS
+NODEJS_VERSION=$(curl -s https://nodejs.org/dist/index.json 2>/dev/null | grep -oP '"version":"v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+[ -z "$NODEJS_VERSION" ] && NODEJS_VERSION="22.12.0"  # Fallback
+
+# Rails version (latest stable)
+RAILS_VERSION="8.1.2"  # Rails versions are more stable, can hardcode latest
 
 echo ""
 echo "=========================================="
@@ -222,6 +247,7 @@ fi
 # Install new asdf (v0.16+ Go-based)
 if ! command -v asdf &> /dev/null; then
     log_info "Installing asdf v0.16+ (Go-based)..."
+    echo -n "  Downloading: "
     
     # Download and install asdf binary
     ASDF_VERSION="0.18.0"
@@ -230,6 +256,7 @@ if ! command -v asdf &> /dev/null; then
     
     mkdir -p "$HOME/.asdf"
     if curl -fsSL "$ASDF_URL" 2>/dev/null | tar -xz -C "$HOME/.asdf" 2>/dev/null; then
+        echo "✓"
         
         # Add to PATH
         if ! grep -q '.asdf/bin' "$HOME/.bashrc" 2>/dev/null; then
@@ -245,6 +272,7 @@ if ! command -v asdf &> /dev/null; then
         
         log_success "asdf v${ASDF_VERSION} installed"
     else
+        echo "✗"
         log_error "Failed to install asdf"
     fi
 else
@@ -393,12 +421,27 @@ if asdf list ruby 2>/dev/null | grep -q "$RUBY_VERSION"; then
     asdf global ruby $RUBY_VERSION 2>/dev/null
 else
     log_info "Installing Ruby $RUBY_VERSION (5-10 min)..."
-    if asdf install ruby $RUBY_VERSION 2>&1 | grep -v "NOTICE:"; then
+    echo -n "  Progress: "
+    if asdf install ruby $RUBY_VERSION 2>&1 | while read line; do echo -n "."; done; then
         asdf global ruby $RUBY_VERSION
+        echo ""
         log_success "Ruby $RUBY_VERSION installed"
     else
+        echo ""
         log_error "Ruby install failed"
     fi
+fi
+
+# Ensure asdf Ruby is active in current shell
+eval "$(asdf activate bash 2>/dev/null)" || source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
+export PATH="$HOME/.asdf/shims:$PATH"
+
+# Verify we're using asdf Ruby
+ACTIVE_RUBY=$(which ruby 2>/dev/null)
+if [[ "$ACTIVE_RUBY" != *".asdf"* ]]; then
+    log_warning "Not using asdf Ruby, activating..."
+    export PATH="$HOME/.asdf/shims:$HOME/.asdf/bin:$PATH"
+    eval "$(asdf activate bash 2>/dev/null)" || true
 fi
 
 # ============================================================================
@@ -410,10 +453,13 @@ if asdf list nodejs 2>/dev/null | grep -q "$NODEJS_VERSION"; then
     asdf global nodejs $NODEJS_VERSION 2>/dev/null
 else
     log_info "Installing Node.js $NODEJS_VERSION..."
-    if asdf install nodejs $NODEJS_VERSION 2>&1 | grep -v "NOTICE:\|WARNING:"; then
+    echo -n "  Progress: "
+    if asdf install nodejs $NODEJS_VERSION 2>&1 | while read line; do echo -n "."; done; then
         asdf global nodejs $NODEJS_VERSION
+        echo ""
         log_success "Node.js $NODEJS_VERSION installed"
     else
+        echo ""
         log_error "Node.js install failed"
     fi
 fi
@@ -425,20 +471,54 @@ asdf reshim nodejs 2>/dev/null || true
 # BUNDLER & RAILS
 # ============================================================================
 
-gem list bundler -i &>/dev/null && log_skip "Bundler installed" || { gem install bundler --no-document 2>/dev/null && asdf reshim ruby && log_success "Bundler installed" || log_error "Bundler install failed"; }
+# Final check - ensure asdf Ruby is active
+RUBY_PATH=$(which ruby 2>/dev/null)
+log_info "Using Ruby: $RUBY_PATH"
 
-gem list rails -i &>/dev/null && log_skip "Rails installed: $(rails --version 2>/dev/null)" || {
-    log_info "Installing Rails..."
-    if gem install rails --no-document 2>&1 | tee /tmp/rails_install.log | grep -v "Fetching\|Successfully installed" | grep -q "ERROR"; then
-        log_error "Rails install failed: $(grep ERROR /tmp/rails_install.log | head -1)"
-    elif gem list rails -i &>/dev/null; then
-        asdf reshim ruby
-        log_success "Rails installed: $(rails --version 2>/dev/null)"
+if [[ "$RUBY_PATH" != *".asdf"* ]]; then
+    log_error "asdf Ruby not active! Using system Ruby instead."
+    log_error "Run: exec zsh (then re-run this script)"
+    ERRORS+=("asdf Ruby not active - restart shell required")
+else
+    # Install Bundler
+    if gem list bundler -i &>/dev/null; then
+        log_skip "Bundler installed"
     else
-        log_error "Rails install failed - check /tmp/rails_install.log"
+        log_info "Installing Bundler..."
+        if gem install bundler --no-document 2>&1 | grep -v "Fetching\|Successfully"; then
+            asdf reshim ruby
+            log_success "Bundler installed"
+        else
+            log_error "Bundler install failed"
+        fi
     fi
-    rm -f /tmp/rails_install.log
-}
+
+    # Install Rails
+    if gem list rails -i &>/dev/null; then
+        INSTALLED_RAILS=$(rails --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+')
+        log_skip "Rails $INSTALLED_RAILS installed"
+    else
+        log_info "Installing Rails $RAILS_VERSION..."
+        echo -n "  Progress: "
+        if gem install rails --no-document 2>&1 | while read line; do 
+            echo "$line" | grep -q "ERROR" && echo "$line" >> /tmp/rails_error.log
+            echo -n "."
+        done; then
+            if [ -f /tmp/rails_error.log ]; then
+                echo ""
+                log_error "Rails install failed: $(cat /tmp/rails_error.log | head -1)"
+                rm -f /tmp/rails_error.log
+            else
+                asdf reshim ruby
+                echo ""
+                log_success "Rails $RAILS_VERSION installed"
+            fi
+        else
+            echo ""
+            log_error "Rails install failed - check permissions"
+        fi
+    fi
+fi
 
 # ============================================================================
 # DOCKER SERVICES
@@ -557,10 +637,22 @@ echo "=========================================="
 echo ""
 
 log_info "Installed Versions:"
-command -v ruby &>/dev/null && echo "  Ruby: $(ruby -v 2>/dev/null | cut -d' ' -f2)"
+if command -v ruby &>/dev/null; then
+    RUBY_VER=$(ruby -v 2>/dev/null | cut -d' ' -f2)
+    RUBY_LOC=$(which ruby 2>/dev/null)
+    if [[ "$RUBY_LOC" == *".asdf"* ]]; then
+        echo "  Ruby: $RUBY_VER (asdf)"
+    else
+        echo "  Ruby: $RUBY_VER (system - NOT asdf!)"
+    fi
+fi
 command -v node &>/dev/null && echo "  Node: $(node -v 2>/dev/null)"
 command -v npm &>/dev/null && echo "  npm: $(npm -v 2>/dev/null)"
-command -v rails &>/dev/null && echo "  Rails: $(rails -v 2>/dev/null)" || echo "  Rails: NOT INSTALLED"
+if command -v rails &>/dev/null; then
+    echo "  Rails: $(rails -v 2>/dev/null)"
+else
+    echo "  Rails: NOT INSTALLED"
+fi
 command -v docker &>/dev/null && echo "  Docker: $(docker -v 2>/dev/null | cut -d' ' -f3 | tr -d ',')"
 echo ""
 
