@@ -7,7 +7,25 @@
 # Idempotent - safe to run multiple times
 # ============================================================================
 
-set -e
+set -euo pipefail  # Exit on error, undefined vars, pipe failures
+
+# Debug/verbose mode
+VERBOSE=false
+if [[ "${1:-}" == "-v" ]] || [[ "${1:-}" == "--verbose" ]]; then
+    VERBOSE=true
+    set -x  # Print each command
+fi
+
+# Error handler
+trap 'error_handler $? $LINENO' ERR
+
+error_handler() {
+    local exit_code=$1
+    local line_number=$2
+    log_error "Script failed at line $line_number with exit code $exit_code"
+    log_error "Last command: $BASH_COMMAND"
+    exit $exit_code
+}
 
 # Color codes
 RED='\033[0;31m'
@@ -52,19 +70,48 @@ show_spinner() {
     local spin='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
     local i=0
     
+    if [[ "$VERBOSE" == "true" ]]; then
+        echo "${BLUE}[WAIT]${NC} $message (PID: $pid)"
+        wait $pid
+        local exit_code=$?
+        if [[ $exit_code -eq 0 ]]; then
+            echo "${GREEN}[✓]${NC} $message (completed)"
+        else
+            echo "${RED}[✗]${NC} $message (failed with code $exit_code)"
+            return $exit_code
+        fi
+        return 0
+    fi
+    
     echo -n "${BLUE}[WAIT]${NC} $message "
     while kill -0 $pid 2>/dev/null; do
         i=$(( (i+1) %10 ))
         printf "\r${BLUE}[${spin:$i:1}]${NC} $message "
         sleep 0.1
     done
-    printf "\r${GREEN}[✓]${NC} $message\n"
+    
+    # Wait for process and capture exit code
+    wait $pid
+    local exit_code=$?
+    
+    if [[ $exit_code -eq 0 ]]; then
+        printf "\r${GREEN}[✓]${NC} $message\n"
+    else
+        printf "\r${RED}[✗]${NC} $message (failed with code $exit_code)\n"
+        return $exit_code
+    fi
 }
 
 # Fake progress bar for visual feedback
 show_progress() {
     local message=$1
     local duration=${2:-3}  # Default 3 seconds
+    
+    if [[ "$VERBOSE" == "true" ]]; then
+        echo "${CYAN}[PROGRESS]${NC} $message"
+        sleep $duration
+        return 0
+    fi
     
     echo -n "${CYAN}[═══>    ]${NC} $message "
     for i in $(seq 1 $duration); do
@@ -105,36 +152,55 @@ get_latest_rails() {
 migrate_asdf_if_needed() {
     log_info "Checking asdf version..."
     
-    local asdf_version=$(asdf version 2>/dev/null | head -n1 | awk '{print $1}' | sed 's/v//')
+    # Make sure asdf is sourced
+    if [[ -f "$HOME/.asdf/asdf.sh" ]]; then
+        source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
+    fi
     
-    if [[ -n "$asdf_version" ]]; then
-        # Check if we're on 0.15.x and need to upgrade
-        if [[ "$asdf_version" == 0.15.* ]]; then
-            log_warn "asdf 0.15.x detected - upgrading to 0.16+ to remove warnings..."
-            
-            # Backup current .tool-versions if exists
-            if [[ -f "$HOME/.tool-versions" ]]; then
-                cp "$HOME/.tool-versions" "$HOME/.tool-versions.backup"
-                log_info "Backed up .tool-versions"
-            fi
-            
-            # Update asdf
+    local asdf_version=$(asdf version 2>/dev/null | head -n1 | awk '{print $1}' | sed 's/v//' || echo "")
+    
+    if [[ -z "$asdf_version" ]]; then
+        log_skip "asdf not yet configured (will be set up)"
+        return 0
+    fi
+    
+    if [[ "$asdf_version" == 0.15.* ]]; then
+        log_warn "asdf 0.15.x detected - upgrading to 0.16+ to remove warnings..."
+        
+        # Backup current .tool-versions if exists
+        if [[ -f "$HOME/.tool-versions" ]]; then
+            cp "$HOME/.tool-versions" "$HOME/.tool-versions.backup" 2>/dev/null || true
+            log_info "Backed up .tool-versions"
+        fi
+        
+        # Update asdf
+        if [[ -d "$HOME/.asdf" ]]; then
             cd "$HOME/.asdf"
-            git fetch origin --tags >/dev/null 2>&1
+            git fetch origin --tags >/dev/null 2>&1 || {
+                log_warn "Could not fetch asdf updates, continuing with current version"
+                cd - >/dev/null
+                return 0
+            }
             
             # Get latest stable tag
             local latest_tag=$(git describe --abbrev=0 --tags 2>/dev/null || echo "v0.16.1")
             
             log_info "Upgrading asdf to $latest_tag..."
-            git checkout "$latest_tag" >/dev/null 2>&1
+            git checkout "$latest_tag" >/dev/null 2>&1 || {
+                log_warn "Could not upgrade asdf, continuing with current version"
+                cd - >/dev/null
+                return 0
+            }
+            
+            cd - >/dev/null
             
             # Source the new version
-            source "$HOME/.asdf/asdf.sh"
+            source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
             
-            log_success "asdf upgraded to $(asdf version | head -n1)"
-        else
-            log_skip "asdf already on version $asdf_version (no upgrade needed)"
+            log_success "asdf upgraded to $(asdf version 2>/dev/null | head -n1 || echo 'upgraded')"
         fi
+    else
+        log_skip "asdf already on version $asdf_version (no upgrade needed)"
     fi
 }
 
@@ -212,6 +278,21 @@ install_essential_packages() {
         log_success "Installed ${#missing[@]} packages"
     else
         log_skip "All ${#packages[@]} packages already installed"
+    fi
+}
+
+disable_swap() {
+    if command -v swapoff &> /dev/null; then
+        if sudo swapon --show | grep -q "/swap"; then
+            log_info "Disabling swap..."
+            sudo swapoff -a
+            sudo sed -i '/swap/d' /etc/fstab 2>/dev/null || true
+            log_success "Swap disabled"
+        else
+            log_skip "Swap already disabled"
+        fi
+    else
+        log_skip "Swap not configured"
     fi
 }
 
@@ -413,10 +494,10 @@ setup_zsh() {
 install_dotfiles() {
     log_info "Installing dotfiles..."
     
-    # .zshrc (will be created by setup)
-    # ... (rest of dotfile installation)
+    # For now, just acknowledge - actual dotfiles can be added later
+    # or you can add your specific dotfile installation here
     
-    log_success "Dotfiles installed"
+    log_skip "Dotfiles configuration (implement as needed)"
 }
 
 install_ruby() {
@@ -519,29 +600,57 @@ main() {
     echo "  Rails Development Environment Setup"
     echo "=========================================="
     
+    if [[ "$VERBOSE" == "true" ]]; then
+        echo "${YELLOW}[DEBUG MODE ENABLED]${NC}"
+        echo ""
+    fi
+    
     # Detect versions
     local ruby_version=$(get_latest_ruby)
     local node_version=$(get_latest_node)
     
     log_info "Target: Ruby $ruby_version, Node.js $node_version"
     log_info "Idempotent - safe to run multiple times"
+    log_info "Run with -v or --verbose for debug output"
     echo ""
     
     # System setup
+    log_info "Step 1/11: Updating system..."
     update_system
+    
+    log_info "Step 2/11: Installing essential packages..."
     install_essential_packages
     
+    log_info "Step 2.5/11: Configuring system..."
+    disable_swap
+    
     # Development tools
+    log_info "Step 3/11: Setting up Docker..."
     setup_docker
+    
+    log_info "Step 4/11: Installing asdf..."
     install_asdf
+    
+    log_info "Step 5/11: Installing CLI tools..."
     install_cli_tools
+    
+    log_info "Step 6/11: Setting up Zsh..."
     setup_zsh
+    
+    log_info "Step 7/11: Installing dotfiles..."
     install_dotfiles
     
     # Programming languages
+    log_info "Step 8/11: Installing Ruby..."
     install_ruby
+    
+    log_info "Step 9/11: Installing Node.js..."
     install_nodejs
+    
+    log_info "Step 10/11: Installing Rails..."
     install_rails
+    
+    log_info "Step 11/11: Finalizing setup..."
     
     # Summary
     echo ""
