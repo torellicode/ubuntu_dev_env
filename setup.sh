@@ -363,12 +363,21 @@ fi
 
 log_info "Installing dotfiles..."
 
-for dotfile in .zshrc .tmux.conf .gitconfig .vimrc; do
-    if [ -f "$SCRIPT_DIR/dotfiles/$dotfile" ]; then
-        [ -f "$HOME/$dotfile" ] && [ ! "$(cmp -s "$SCRIPT_DIR/dotfiles/$dotfile" "$HOME/$dotfile")" ] && cp "$HOME/$dotfile" "$HOME/${dotfile}.backup.$(date +%Y%m%d_%H%M%S)"
-        cp "$SCRIPT_DIR/dotfiles/$dotfile" "$HOME/$dotfile" && log_success "Installed $dotfile"
+# Map source files (without dot) to destination files (with dot)
+declare -A DOTFILES=(
+    ["zshrc"]=".zshrc"
+    ["tmux.conf"]=".tmux.conf"
+    ["gitconfig"]=".gitconfig"
+    ["vimrc"]=".vimrc"
+)
+
+for src in "${!DOTFILES[@]}"; do
+    dest="${DOTFILES[$src]}"
+    if [ -f "$SCRIPT_DIR/dotfiles/$src" ]; then
+        [ -f "$HOME/$dest" ] && [ ! "$(cmp -s "$SCRIPT_DIR/dotfiles/$src" "$HOME/$dest")" ] && cp "$HOME/$dest" "$HOME/${dest}.backup.$(date +%Y%m%d_%H%M%S)"
+        cp "$SCRIPT_DIR/dotfiles/$src" "$HOME/$dest" && log_success "Installed $dest"
     else
-        log_warning "dotfiles/$dotfile not found"
+        log_warning "dotfiles/$src not found"
     fi
 done
 
@@ -418,7 +427,18 @@ asdf reshim nodejs 2>/dev/null || true
 
 gem list bundler -i &>/dev/null && log_skip "Bundler installed" || { gem install bundler --no-document 2>/dev/null && asdf reshim ruby && log_success "Bundler installed" || log_error "Bundler install failed"; }
 
-gem list rails -i &>/dev/null && log_skip "Rails installed: $(rails --version 2>/dev/null)" || { gem install rails --no-document 2>/dev/null && asdf reshim ruby && log_success "Rails installed: $(rails --version 2>/dev/null)" || log_error "Rails install failed"; }
+gem list rails -i &>/dev/null && log_skip "Rails installed: $(rails --version 2>/dev/null)" || {
+    log_info "Installing Rails..."
+    if gem install rails --no-document 2>&1 | tee /tmp/rails_install.log | grep -v "Fetching\|Successfully installed" | grep -q "ERROR"; then
+        log_error "Rails install failed: $(grep ERROR /tmp/rails_install.log | head -1)"
+    elif gem list rails -i &>/dev/null; then
+        asdf reshim ruby
+        log_success "Rails installed: $(rails --version 2>/dev/null)"
+    else
+        log_error "Rails install failed - check /tmp/rails_install.log"
+    fi
+    rm -f /tmp/rails_install.log
+}
 
 # ============================================================================
 # DOCKER SERVICES
@@ -468,14 +488,19 @@ EOF
     log_success "Docker config created"
 else
     log_skip "Docker config exists"
+    # Remove obsolete version field if present
+    if grep -q "^version:" "$DOCKER_DIR/docker-compose.yml" 2>/dev/null; then
+        sed -i '/^version:/d' "$DOCKER_DIR/docker-compose.yml"
+        log_info "Removed obsolete 'version' field from docker-compose.yml"
+    fi
 fi
 
 # Start services
 if docker ps &>/dev/null; then
     cd "$DOCKER_DIR"
-    RUNNING=$(docker ps --format '{{.Names}}' | grep -c '^dev_' || echo 0)
+    RUNNING=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -c '^dev_' 2>/dev/null || echo "0")
     
-    if [ "$RUNNING" -ge 3 ]; then
+    if [ "$RUNNING" -ge 3 ] 2>/dev/null; then
         log_skip "Docker services running"
     else
         log_info "Starting Docker services..."
@@ -534,7 +559,8 @@ echo ""
 log_info "Installed Versions:"
 command -v ruby &>/dev/null && echo "  Ruby: $(ruby -v 2>/dev/null | cut -d' ' -f2)"
 command -v node &>/dev/null && echo "  Node: $(node -v 2>/dev/null)"
-command -v rails &>/dev/null && echo "  Rails: $(rails -v 2>/dev/null)"
+command -v npm &>/dev/null && echo "  npm: $(npm -v 2>/dev/null)"
+command -v rails &>/dev/null && echo "  Rails: $(rails -v 2>/dev/null)" || echo "  Rails: NOT INSTALLED"
 command -v docker &>/dev/null && echo "  Docker: $(docker -v 2>/dev/null | cut -d' ' -f3 | tr -d ',')"
 echo ""
 
