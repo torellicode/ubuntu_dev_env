@@ -38,8 +38,16 @@ fi
 # Get the directory where this script is located
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
+# Version configuration
+RUBY_VERSION="3.3.6"
+NODEJS_VERSION="22.12.0"
+POSTGRES_VERSION="16.6"
+REDIS_VERSION="7.4.2"
+
 log_info "Starting Rails Development Environment Setup..."
-log_info "This will take 10-20 minutes depending on your internet connection."
+log_info "This will take 20-30 minutes depending on your internet connection."
+echo ""
+log_info "Installing: Ruby ${RUBY_VERSION}, Node.js ${NODEJS_VERSION}"
 echo ""
 
 # Update system
@@ -94,11 +102,11 @@ sudo apt install -y \
 
 log_success "Essential packages installed"
 
-# Enable and start qemu-guest-agent
+# Enable and start qemu-guest-agent (ignore errors if not on Proxmox)
 log_info "Configuring qemu-guest-agent..."
-sudo systemctl enable qemu-guest-agent
-sudo systemctl start qemu-guest-agent
-log_success "Qemu-guest-agent configured"
+sudo systemctl enable qemu-guest-agent 2>/dev/null || true
+sudo systemctl start qemu-guest-agent 2>/dev/null || true
+log_success "Qemu-guest-agent configured (or skipped if not needed)"
 
 # Disable swap (32GB RAM is plenty)
 log_info "Disabling swap (you have 32GB RAM)..."
@@ -125,6 +133,11 @@ if [ -f "$SCRIPT_DIR/scripts/install-asdf.sh" ]; then
     log_success "asdf installed"
 else
     log_warning "asdf installation script not found, skipping..."
+fi
+
+# Source asdf for this session
+if [ -f "$HOME/.asdf/asdf.sh" ]; then
+    source "$HOME/.asdf/asdf.sh"
 fi
 
 # Install development tools
@@ -154,6 +167,139 @@ else
     log_warning "Shell setup script not found, skipping..."
 fi
 
+# Install Ruby
+log_info "Installing Ruby ${RUBY_VERSION} (this takes 5-10 minutes)..."
+if command -v asdf &> /dev/null; then
+    asdf install ruby ${RUBY_VERSION}
+    asdf global ruby ${RUBY_VERSION}
+    log_success "Ruby ${RUBY_VERSION} installed"
+else
+    log_error "asdf not found. Cannot install Ruby."
+fi
+
+# Install Node.js
+log_info "Installing Node.js ${NODEJS_VERSION}..."
+if command -v asdf &> /dev/null; then
+    asdf install nodejs ${NODEJS_VERSION}
+    asdf global nodejs ${NODEJS_VERSION}
+    log_success "Node.js ${NODEJS_VERSION} installed"
+else
+    log_error "asdf not found. Cannot install Node.js."
+fi
+
+# Reshim to ensure gem binaries are in PATH
+if command -v asdf &> /dev/null; then
+    asdf reshim ruby
+    asdf reshim nodejs
+fi
+
+# Install Rails
+log_info "Installing Rails (latest stable)..."
+if command -v gem &> /dev/null; then
+    gem install rails --no-document
+    asdf reshim ruby
+    RAILS_VERSION=$(rails --version)
+    log_success "Rails installed: ${RAILS_VERSION}"
+else
+    log_error "gem command not found. Cannot install Rails."
+fi
+
+# Install Bundler
+log_info "Installing Bundler..."
+if command -v gem &> /dev/null; then
+    gem install bundler --no-document
+    asdf reshim ruby
+    log_success "Bundler installed"
+fi
+
+# Setup Docker Compose for development services
+log_info "Setting up Docker Compose for development services..."
+mkdir -p "$HOME/docker-services"
+
+cat > "$HOME/docker-services/docker-compose.yml" << 'EOF'
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: dev_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rails
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: rails_development
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rails"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache & Sidekiq
+  redis:
+    image: redis:7-alpine
+    container_name: dev_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Mailcatcher (for development email testing)
+  mailcatcher:
+    image: schickling/mailcatcher
+    container_name: dev_mailcatcher
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "1080:1080"
+
+volumes:
+  postgres_data:
+  redis_data:
+EOF
+
+log_success "Docker Compose configuration created at ~/docker-services/"
+
+# Start Docker services
+if command -v docker &> /dev/null; then
+    log_info "Starting Docker services (PostgreSQL, Redis, Mailcatcher)..."
+    cd "$HOME/docker-services"
+    docker compose up -d
+    
+    # Wait for services to be healthy
+    log_info "Waiting for services to start (15 seconds)..."
+    sleep 15
+    
+    log_success "Docker services started!"
+    echo ""
+    log_info "Service details:"
+    echo "  PostgreSQL: localhost:5432"
+    echo "    - User: rails"
+    echo "    - Password: password"
+    echo "    - Database: rails_development"
+    echo ""
+    echo "  Redis: localhost:6379"
+    echo ""
+    echo "  Mailcatcher:"
+    echo "    - SMTP: localhost:1025"
+    echo "    - Web UI: http://192.168.1.220:1080"
+    echo ""
+    
+    cd "$SCRIPT_DIR"
+else
+    log_warning "Docker not found. Skipping service startup."
+fi
+
 # Copy documentation to home directory
 log_info "Installing documentation..."
 if [ -f "$SCRIPT_DIR/docs/TOOLS_REFERENCE.md" ]; then
@@ -166,20 +312,79 @@ if [ -f "$SCRIPT_DIR/docs/QUICK_START.md" ]; then
     log_success "Quick start guide installed at ~/QUICK_START.md"
 fi
 
+# Create database.yml template
+log_info "Creating Rails database.yml template..."
+mkdir -p "$HOME/templates"
+cat > "$HOME/templates/database.yml.template" << 'EOF'
+# PostgreSQL configuration for Docker
+# Copy this to your Rails project: config/database.yml
+
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  host: localhost
+  port: 5432
+  username: rails
+  password: password
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+
+development:
+  <<: *default
+  database: <%= ENV.fetch("DATABASE_NAME", "myapp") %>_development
+
+test:
+  <<: *default
+  database: <%= ENV.fetch("DATABASE_NAME", "myapp") %>_test
+
+production:
+  <<: *default
+  database: <%= ENV.fetch("DATABASE_NAME", "myapp") %>_production
+  username: <%= ENV['DATABASE_USERNAME'] %>
+  password: <%= ENV['DATABASE_PASSWORD'] %>
+EOF
+
+log_success "Database template created at ~/templates/database.yml.template"
+
 # Final message
 echo ""
 echo "=========================================="
 log_success "Setup Complete!"
 echo "=========================================="
 echo ""
-log_info "Next steps:"
-echo "  1. Log out and log back in (or run: exec zsh)"
-echo "  2. Read the documentation: cat ~/QUICK_START.md"
-echo "  3. Install Ruby: asdf install ruby 3.3.0"
-echo "  4. Install Node: asdf install nodejs 20.11.1"
-echo "  5. Set global versions: asdf global ruby 3.3.0 && asdf global nodejs 20.11.1"
+log_info "Installed versions:"
+if command -v ruby &> /dev/null; then
+    echo "  Ruby: $(ruby -v)"
+fi
+if command -v node &> /dev/null; then
+    echo "  Node.js: $(node -v)"
+fi
+if command -v rails &> /dev/null; then
+    echo "  Rails: $(rails -v)"
+fi
+if command -v docker &> /dev/null; then
+    echo "  Docker: $(docker -v)"
+fi
 echo ""
-log_info "Full tool reference available at: ~/TOOLS_REFERENCE.md"
+
+log_info "Docker services running:"
+if command -v docker &> /dev/null; then
+    docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+fi
+echo ""
+
+log_info "Next steps:"
+echo "  1. Restart your shell: exec zsh"
+echo "  2. Read quick start: cat ~/QUICK_START.md"
+echo "  3. Create Rails project: rails new myapp --database=postgresql"
+echo "  4. Use database template: cp ~/templates/database.yml.template myapp/config/database.yml"
+echo "  5. Create database: cd myapp && rails db:create"
+echo ""
+log_info "Manage Docker services:"
+echo "  cd ~/docker-services"
+echo "  docker compose stop     # Stop services"
+echo "  docker compose start    # Start services"
+echo "  docker compose restart  # Restart services"
+echo "  docker compose down     # Stop and remove"
 echo ""
 log_warning "IMPORTANT: Restart your shell or run 'exec zsh' to apply all changes"
 echo ""
