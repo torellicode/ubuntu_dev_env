@@ -1,0 +1,246 @@
+# Global .gitignore Template
+# Copy this to ~/.gitignore_global
+# Then run: git config --global core.excludesfile ~/.gitignore_global
+
+# ==============================================================================
+# Operating System Files
+# ==============================================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msm
+*.msp
+*.lnk
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ==============================================================================
+# Editor and IDE Files
+# ==============================================================================
+
+# Vim
+*.swp
+*.swo
+*.swn
+*~
+.*.sw[a-p]
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+[._]s[a-v][a-z]
+[._]sw[a-p]
+Session.vim
+.netrwhist
+
+# Emacs
+*~
+\#*\#
+/.emacs.desktop
+/.emacs.desktop.lock
+*.elc
+auto-save-list
+tramp
+.\#*
+
+# VS Code
+.vscode/
+*.code-workspace
+.history/
+
+# JetBrains IDEs
+.idea/
+*.iml
+*.iws
+*.ipr
+.idea_modules/
+out/
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/usage.statistics.xml
+.idea/**/dictionaries
+.idea/**/shelf
+
+# Sublime Text
+*.sublime-workspace
+*.sublime-project
+
+# ==============================================================================
+# Language and Framework Files
+# ==============================================================================
+
+# Ruby
+*.gem
+*.rbc
+/.config
+/coverage/
+/InstalledFiles
+/pkg/
+/spec/reports/
+/spec/examples.txt
+/test/tmp/
+/test/version_tmp/
+/tmp/
+.bundle/
+vendor/bundle/
+.yardoc/
+_yardoc/
+doc/
+.ruby-version
+.ruby-gemset
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm
+.yarn-integrity
+.pnp.*
+.pnp/
+
+# Rails
+*.rbc
+capybara-*.html
+.rspec
+/db/*.sqlite3
+/db/*.sqlite3-journal
+/db/*.sqlite3-[0-9]*
+/log/*
+/tmp/*
+!/log/.keep
+!/tmp/.keep
+/storage/*
+!/storage/.keep
+/public/assets
+.byebug_history
+/config/master.key
+/config/credentials/*.key
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+venv/
+ENV/
+env/
+.venv
+
+# ==============================================================================
+# Build and Package Files
+# ==============================================================================
+
+*.o
+*.a
+*.so
+*.exe
+*.dll
+*.dylib
+*.test
+*.out
+
+# ==============================================================================
+# Logs and Databases
+# ==============================================================================
+
+*.log
+*.sql
+*.sqlite
+*.db
+
+# ==============================================================================
+# Environment Files
+# ==============================================================================
+
+.env
+.env.local
+.env.*.local
+.envrc
+
+# ==============================================================================
+# Temporary Files
+# ==============================================================================
+
+*.tmp
+*.temp
+*.bak
+*.backup
+*.cache
+*.orig
+
+# ==============================================================================
+# Compression
+# ==============================================================================
+
+*.7z
+*.dmg
+*.gz
+*.iso
+*.jar
+*.rar
+*.tar
+*.zip
+
+# ==============================================================================
+# Security
+# ==============================================================================
+
+*.pem
+*.key
+*.cert
+id_rsa
+id_rsa.pub
+.ssh/
+
+# ==============================================================================
+# Personal Notes
+# ==============================================================================
+
+TODO.md
+NOTES.md
+notes/
+.scratch/

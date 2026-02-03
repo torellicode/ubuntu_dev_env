@@ -1,0 +1,103 @@
+[user]
+	name = YOUR_NAME_HERE
+	email = YOUR_EMAIL_HERE
+
+[core]
+	editor = vim
+	autocrlf = input
+	excludesfile = ~/.gitignore_global
+	pager = less -FRX
+
+[color]
+	ui = auto
+	branch = auto
+	diff = auto
+	status = auto
+
+[color "branch"]
+	current = yellow reverse
+	local = yellow
+	remote = green
+
+[color "diff"]
+	meta = yellow bold
+	frag = magenta bold
+	old = red bold
+	new = green bold
+
+[color "status"]
+	added = green
+	changed = yellow
+	untracked = red
+
+[alias]
+	# Short aliases
+	st = status
+	co = checkout
+	br = branch
+	ci = commit
+	cm = commit -m
+	ca = commit -am
+	
+	# Advanced aliases
+	unstage = reset HEAD --
+	last = log -1 HEAD
+	visual = log --oneline --graph --decorate --all
+	lg = log --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit
+	
+	# Show files ignored by git
+	ignored = ls-files -o -i --exclude-standard
+	
+	# Amend last commit
+	amend = commit --amend --no-edit
+	
+	# List contributors
+	contributors = shortlog --summary --numbered
+	
+	# Undo last commit but keep changes
+	undo = reset --soft HEAD^
+	
+	# Show all branches
+	branches = branch -a
+	
+	# Show all remotes
+	remotes = remote -v
+	
+	# Clean up merged branches
+	cleanup = "!git branch --merged | grep -v '\\*\\|main\\|master\\|develop' | xargs -n 1 git branch -d"
+
+[push]
+	default = current
+	followTags = true
+
+[pull]
+	rebase = true
+
+[fetch]
+	prune = true
+
+[diff]
+	colorMoved = zebra
+
+[merge]
+	conflictstyle = diff3
+
+[init]
+	defaultBranch = main
+
+[help]
+	autocorrect = 1
+
+[credential]
+	helper = cache --timeout=3600
+
+# ============================================================================
+# NOTES:
+# 1. Update [user] section with your actual name and email
+# 2. Create ~/.gitignore_global for global ignores:
+#    - .DS_Store
+#    - .env
+#    - .vscode/
+#    - *.swp
+#    - *.swo
+# ============================================================================
