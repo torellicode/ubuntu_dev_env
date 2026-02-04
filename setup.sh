@@ -65,7 +65,10 @@ get_latest_rails() {
 }
 
 get_latest_asdf() {
-    get_latest_github_release "asdf-vm/asdf" "0.14.1"
+    # Pin to v0.15.0 - the last stable Bash-based version
+    # v0.16.0+ is a Go rewrite that requires migration and has different installation
+    # For stability and compatibility, we use v0.15.0 which works perfectly with git clone
+    echo "0.15.0"
 }
 
 # ============================================================================
@@ -244,17 +247,18 @@ install_asdf() {
     if [[ -d "$HOME/.asdf" ]]; then
         log_skip "asdf exists"
     else
-        if git clone https://github.com/asdf-vm/asdf.git "$HOME/.asdf" --branch "v$ver" >/dev/null 2>&1; then
-            log_success "asdf $ver installed"
+        log_info "Installing asdf v$ver (stable Bash version)..."
+        if git clone https://github.com/asdf-vm/asdf.git "$HOME/.asdf" --branch "v$ver" --depth 1 >/dev/null 2>&1; then
+            log_success "asdf v$ver installed"
         else
-            log_error "Failed to clone asdf - check network connection"
+            log_error "Failed to clone asdf v$ver - check network connection"
             return 1
         fi
     fi
 
     # Verify asdf is actually installed
     if [[ ! -f "$HOME/.asdf/asdf.sh" ]]; then
-        log_error "asdf installation incomplete"
+        log_error "asdf installation incomplete - missing asdf.sh"
         return 1
     fi
     
@@ -560,7 +564,7 @@ EOF
     
     log_info "Fetching latest versions..."
     local R=$(get_latest_ruby) N=$(get_latest_node) A=$(get_latest_asdf)
-    log_info "Targets: asdf $A | Ruby $R | Node $N"
+    log_info "Targets: asdf v$A (stable) | Ruby $R | Node $N"
     echo ""
     
     update_system || log_warn "System update had issues"
@@ -568,9 +572,13 @@ EOF
     apply_security_hardening || log_warn "Security hardening had issues"
     apply_performance_optimizations || log_warn "Performance tuning had issues"
     setup_docker || log_warn "Docker setup had issues"
+
+    # CRITICAL: setup_zsh must run BEFORE install_asdf and install_cli_tools
+    # because Oh My Zsh creates/overwrites .zshrc. Other tools append to it.
+    setup_zsh || log_warn "Zsh setup had issues"
     install_asdf || log_warn "asdf install had issues"
     install_cli_tools || log_warn "CLI tools had issues"
-    setup_zsh || log_warn "Zsh setup had issues"
+
     install_ruby || log_warn "Ruby install had issues"
     install_nodejs || log_warn "Node install had issues"
     install_rails || log_warn "Rails install had issues"

@@ -21,11 +21,13 @@ Or logout and login for all changes to take effect (recommended for Docker group
 ## What Gets Installed
 
 ### Core Development Tools
-- **asdf** - Version manager for Ruby and Node.js
+- **asdf v0.15.0** - Version manager for Ruby and Node.js (stable Bash version)
 - **Ruby** - Latest stable version
 - **Node.js** - Latest LTS version
 - **Rails** - Latest stable version
 - **Docker** - Container platform
+
+> **Note:** This script installs asdf v0.15.0, the last stable Bash-based version. While v0.16.0+ exists (Go rewrite), v0.15.0 is used for maximum stability and compatibility with the git-based installation method.
 
 ### Shell Environment
 - **Zsh** - Modern shell with Oh My Zsh
