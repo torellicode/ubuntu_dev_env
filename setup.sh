@@ -220,7 +220,7 @@ install_cli_tools() {
     fi
     
     # btop
-    command -v btop &>/dev/null && log_skip "btop installed" || { (sudo apt-get install -yq btop 2>&1) &; show_spinner $! "Installing btop"; log_success "btop installed"; }
+    command -v btop &>/dev/null && log_skip "btop installed" || { (sudo apt-get install -yq btop 2>&1) & show_spinner $! "Installing btop"; log_success "btop installed"; }
     
     # lazygit
     if command -v lazygit &>/dev/null; then log_skip "lazygit installed"; else

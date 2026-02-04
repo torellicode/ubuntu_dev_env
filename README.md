@@ -1,8 +1,8 @@
 # Rails Development Environment - Automated Setup
 
-> 🚀 **Transform a fresh Ubuntu Server into a fully-configured Rails development powerhouse in under 15 minutes.**
+>**Transform a fresh Ubuntu Server/Desktop into a fully-configured Rails development in under 15 minutes.**
 
-This repository contains a complete, production-ready automated setup for Ruby on Rails development on Ubuntu Server LTS. Designed specifically for SSH-based development with JetBrains RubyMine Remote Development support.
+This repository contains a complete, automated setup for Ruby on Rails development on Ubuntu. Run one script, start coding. Even better, start leaning how to code!
 
 ---
 
@@ -16,12 +16,6 @@ This repository contains a complete, production-ready automated setup for Ruby o
 - **Modern CLI tools** - eza, bat, ripgrep, fzf, lazygit, btop, and more
 - **Starship** - Fast, customizable prompt
 - **Vim** - Configured for Rails development
-
-### 🎯 Optimized for Remote Development
-- Fully compatible with **JetBrains Gateway** and **RubyMine Remote Development**
-- All necessary dependencies pre-installed
-- 32GB RAM optimization (swap disabled)
-- Qemu Guest Agent configured (for Proxmox VMs)
 
 ### 📚 Comprehensive Documentation
 - **Quick Start Guide** - Get coding in 5 minutes
