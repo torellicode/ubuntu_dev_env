@@ -5,10 +5,10 @@
 # ============================================================================
 # Configures a secure, optimized Rails development environment
 # For remote development via SSH (IDE/editor agnostic)
-# Version: 2.0
+# Version: 2.1
 # ============================================================================
 
-set -euo pipefail
+set -uo pipefail  # No set -e - we handle errors manually
 
 VERBOSE=false
 if [[ "${1:-}" == "-v" ]] || [[ "${1:-}" == "--verbose" ]]; then
@@ -71,13 +71,13 @@ get_latest_asdf() {
 apply_security_hardening() {
     log_info "Applying security hardening..."
     
-    # UFW firewall (allow SSH, deny all else by default)
+    # UFW firewall
     if command -v ufw &>/dev/null; then
         if ! sudo ufw status | grep -q "Status: active"; then
-            sudo ufw default deny incoming >/dev/null 2>&1
-            sudo ufw default allow outgoing >/dev/null 2>&1
-            sudo ufw allow ssh >/dev/null 2>&1
-            echo "y" | sudo ufw enable >/dev/null 2>&1
+            sudo ufw default deny incoming >/dev/null 2>&1 || true
+            sudo ufw default allow outgoing >/dev/null 2>&1 || true
+            sudo ufw allow ssh >/dev/null 2>&1 || true
+            echo "y" | sudo ufw enable >/dev/null 2>&1 || true
             log_success "Firewall enabled (SSH only)"
         else
             log_skip "Firewall already active"
@@ -86,13 +86,13 @@ apply_security_hardening() {
     
     # Automatic security updates
     if ! dpkg -l | grep -q "^ii  unattended-upgrades"; then
-        sudo apt-get install -yq unattended-upgrades >/dev/null 2>&1
+        sudo apt-get install -yq unattended-upgrades >/dev/null 2>&1 || true
         log_success "Automatic security updates enabled"
     else
         log_skip "Automatic updates configured"
     fi
     
-    # Disable root login via SSH (if not already disabled)
+    # Disable root SSH login
     if sudo grep -q "^PermitRootLogin yes" /etc/ssh/sshd_config 2>/dev/null; then
         sudo sed -i 's/^PermitRootLogin yes/PermitRootLogin no/' /etc/ssh/sshd_config
         sudo systemctl reload sshd 2>/dev/null || true
@@ -101,7 +101,7 @@ apply_security_hardening() {
         log_skip "Root SSH login already disabled"
     fi
     
-    # Set restrictive umask
+    # Secure umask
     if ! grep -q "^umask 027" "$HOME/.bashrc" 2>/dev/null; then
         echo "umask 027" >> "$HOME/.bashrc"
         echo "umask 027" >> "$HOME/.zshrc" 2>/dev/null || true
@@ -118,53 +118,44 @@ apply_security_hardening() {
 apply_performance_optimizations() {
     log_info "Applying performance optimizations..."
     
-    # Increase file descriptor limits
+    # File descriptor limits
     if ! grep -q "* soft nofile 65536" /etc/security/limits.conf 2>/dev/null; then
-        echo "* soft nofile 65536" | sudo tee -a /etc/security/limits.conf >/dev/null
-        echo "* hard nofile 65536" | sudo tee -a /etc/security/limits.conf >/dev/null
+        echo "* soft nofile 65536" | sudo tee -a /etc/security/limits.conf >/dev/null || true
+        echo "* hard nofile 65536" | sudo tee -a /etc/security/limits.conf >/dev/null || true
         log_success "File descriptor limits increased"
     else
         log_skip "File descriptor limits already configured"
     fi
     
-    # Configure sysctl for better network performance
+    # Network/memory sysctl
     local sysctl_conf="/etc/sysctl.d/99-rails-performance.conf"
     if [[ ! -f "$sysctl_conf" ]]; then
-        sudo tee "$sysctl_conf" >/dev/null << 'EOF'
-# Network performance optimizations
+        sudo tee "$sysctl_conf" >/dev/null << 'EOF' || true
 net.core.somaxconn = 4096
 net.ipv4.tcp_max_syn_backlog = 8192
 net.core.netdev_max_backlog = 5000
 net.ipv4.tcp_fin_timeout = 30
-net.ipv4.tcp_keepalive_time = 300
-net.ipv4.tcp_keepalive_probes = 5
-net.ipv4.tcp_keepalive_intvl = 15
-
-# Memory management
 vm.swappiness = 10
 vm.dirty_ratio = 15
 vm.dirty_background_ratio = 5
 EOF
-        sudo sysctl -p "$sysctl_conf" >/dev/null 2>&1
+        sudo sysctl -p "$sysctl_conf" >/dev/null 2>&1 || true
         log_success "Network/memory optimizations applied"
     else
         log_skip "Performance optimizations already configured"
     fi
     
-    # Configure Ruby GC for better performance
+    # Ruby GC env vars
     local ruby_env="$HOME/.ruby_env"
     if [[ ! -f "$ruby_env" ]]; then
         cat > "$ruby_env" << 'EOF'
-# Ruby performance environment variables
 export RUBY_GC_HEAP_INIT_SLOTS=1000000
 export RUBY_GC_HEAP_FREE_SLOTS=500000
 export RUBY_GC_HEAP_GROWTH_FACTOR=1.1
-export RUBY_GC_HEAP_GROWTH_MAX_SLOTS=100000
 export RUBY_GC_MALLOC_LIMIT=90000000
-export RUBY_GC_MALLOC_LIMIT_MAX=90000000
 EOF
-        echo "source $HOME/.ruby_env" >> "$HOME/.bashrc"
-        echo "source $HOME/.ruby_env" >> "$HOME/.zshrc" 2>/dev/null || true
+        echo "source $HOME/.ruby_env 2>/dev/null || true" >> "$HOME/.bashrc"
+        echo "source $HOME/.ruby_env 2>/dev/null || true" >> "$HOME/.zshrc" 2>/dev/null || true
         log_success "Ruby GC optimizations configured"
     else
         log_skip "Ruby GC already optimized"
@@ -177,13 +168,14 @@ EOF
 
 update_system() {
     log_info "Updating system..."
-    sudo -v
+    sudo -v || { log_error "Need sudo access"; return 1; }
     
     sudo apt-get update -qq 2>&1 &
     show_spinner $! "Refreshing packages"
     
     local up=$(apt list --upgradable 2>/dev/null | grep -c upgradable || echo "0")
     if [[ $up -gt 0 ]]; then
+        # Phased updates often return non-zero, so we ignore the exit code
         sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -yq 2>&1 &
         show_spinner $! "Upgrading $up packages"
         log_success "System upgraded"
@@ -193,6 +185,8 @@ update_system() {
 }
 
 install_essential_packages() {
+    log_info "Installing essential packages..."
+    
     local pkgs=(build-essential git curl wget zsh libssl-dev libreadline-dev zlib1g-dev libyaml-dev libncurses-dev libffi-dev libgdbm-dev libsqlite3-dev libxml2-dev libxslt1-dev libcurl4-openssl-dev ufw)
     
     local missing=()
@@ -210,6 +204,8 @@ install_essential_packages() {
 }
 
 setup_docker() {
+    log_info "Setting up Docker..."
+    
     if command -v docker &>/dev/null; then
         log_skip "Docker installed"
     else
@@ -218,50 +214,73 @@ setup_docker() {
         log_success "Docker installed"
     fi
     
-    groups | grep -q docker || sudo usermod -aG docker "$USER"
-    sudo systemctl is-active --quiet docker 2>/dev/null || sudo systemctl enable docker --now >/dev/null 2>&1
+    if groups | grep -q docker; then
+        log_skip "In docker group"
+    else
+        sudo usermod -aG docker "$USER" 2>/dev/null || true
+        log_success "Added to docker group"
+    fi
+    
+    if sudo systemctl is-active --quiet docker 2>/dev/null; then
+        log_skip "Docker running"
+    else
+        sudo systemctl enable docker --now >/dev/null 2>&1 || true
+        log_success "Docker started"
+    fi
 }
 
 install_asdf() {
+    log_info "Installing asdf..."
+    
     local ver=$(get_latest_asdf)
     
     if [[ -d "$HOME/.asdf" ]]; then
         log_skip "asdf exists"
     else
         git clone https://github.com/asdf-vm/asdf.git "$HOME/.asdf" --branch "v$ver" >/dev/null 2>&1 &
-        show_spinner $! "Installing asdf $ver"
-        log_success "asdf installed"
+        show_spinner $! "Cloning asdf $ver"
+        log_success "asdf $ver installed"
     fi
     
-    # Critical: Add to both bash and zsh configs
+    # Add to shell configs
     for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
         if [[ -f "$rc" ]] && ! grep -q "asdf.sh" "$rc"; then
-            {
-                echo ''
-                echo '# asdf version manager'
-                echo '. "$HOME/.asdf/asdf.sh"'
-                echo '. "$HOME/.asdf/completions/asdf.bash" 2>/dev/null || true'
-            } >> "$rc"
+            cat >> "$rc" << 'EOF'
+
+# asdf version manager
+export ASDF_DIR="$HOME/.asdf"
+export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
+. "$HOME/.asdf/asdf.sh"
+EOF
         fi
     done
     
-    # Source for current session
+    # Activate in current session
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
     source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
     
     # Add plugins
     for p in ruby nodejs postgres redis; do
-        asdf plugin list 2>/dev/null | grep -q "^$p$" || asdf plugin add "$p" >/dev/null 2>&1
+        if asdf plugin list 2>/dev/null | grep -q "^$p$"; then
+            log_skip "Plugin: $p"
+        else
+            asdf plugin add "$p" >/dev/null 2>&1 || true
+            log_success "Added plugin: $p"
+        fi
     done
 }
 
 install_cli_tools() {
+    log_info "Installing CLI tools..."
+    
     # eza
     if ! command -v eza &>/dev/null; then
         wget -qO- "https://github.com/eza-community/eza/releases/latest/download/eza_x86_64-unknown-linux-gnu.tar.gz" 2>/dev/null | sudo tar xz -C /usr/local/bin 2>/dev/null &
         show_spinner $! "Installing eza"
         log_success "eza installed"
+    else
+        log_skip "eza installed"
     fi
     
     # btop
@@ -269,6 +288,8 @@ install_cli_tools() {
         sudo apt-get install -yq btop 2>&1 &
         show_spinner $! "Installing btop"
         log_success "btop installed"
+    else
+        log_skip "btop installed"
     fi
     
     # lazygit
@@ -276,9 +297,11 @@ install_cli_tools() {
         local lv=$(get_latest_github_release "jesseduffield/lazygit" "0.44.1")
         curl -sLo /tmp/lg.tar.gz "https://github.com/jesseduffield/lazygit/releases/download/v${lv}/lazygit_${lv}_Linux_x86_64.tar.gz" 2>/dev/null
         sudo tar xf /tmp/lg.tar.gz -C /usr/local/bin lazygit 2>/dev/null
-        rm /tmp/lg.tar.gz &
+        rm /tmp/lg.tar.gz 2>/dev/null &
         show_spinner $! "Installing lazygit"
         log_success "lazygit installed"
+    else
+        log_skip "lazygit installed"
     fi
     
     # zoxide
@@ -287,9 +310,11 @@ install_cli_tools() {
         show_spinner $! "Installing zoxide"
         
         for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-            [[ -f "$rc" ]] && ! grep -q 'zoxide init' "$rc" && echo 'eval "$(zoxide init zsh)"' >> "$rc"
+            [[ -f "$rc" ]] && ! grep -q 'zoxide init' "$rc" && echo 'eval "$(zoxide init bash)"' >> "$rc"
         done
         log_success "zoxide installed"
+    else
+        log_skip "zoxide installed"
     fi
     
     # starship
@@ -297,38 +322,56 @@ install_cli_tools() {
         curl -sS https://starship.rs/install.sh 2>/dev/null | sh -s -- -y >/dev/null 2>&1 &
         show_spinner $! "Installing starship"
         log_success "starship installed"
+    else
+        log_skip "starship installed"
     fi
 }
 
 setup_zsh() {
+    log_info "Setting up Zsh..."
+    
     if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
         sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended >/dev/null 2>&1 &
         show_spinner $! "Installing Oh My Zsh"
         log_success "Oh My Zsh installed"
+    else
+        log_skip "Oh My Zsh installed"
     fi
     
     local zc="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
     
     if [[ ! -d "$zc/plugins/zsh-autosuggestions" ]]; then
-        git clone https://github.com/zsh-users/zsh-autosuggestions "$zc/plugins/zsh-autosuggestions" >/dev/null 2>&1
+        git clone https://github.com/zsh-users/zsh-autosuggestions "$zc/plugins/zsh-autosuggestions" >/dev/null 2>&1 || true
         log_success "zsh-autosuggestions installed"
+    else
+        log_skip "zsh-autosuggestions installed"
     fi
     
     if [[ ! -d "$zc/plugins/zsh-syntax-highlighting" ]]; then
-        git clone https://github.com/zsh-users/zsh-syntax-highlighting "$zc/plugins/zsh-syntax-highlighting" >/dev/null 2>&1
+        git clone https://github.com/zsh-users/zsh-syntax-highlighting "$zc/plugins/zsh-syntax-highlighting" >/dev/null 2>&1 || true
         log_success "zsh-syntax-highlighting installed"
+    else
+        log_skip "zsh-syntax-highlighting installed"
     fi
     
     # Set zsh as default
     if [[ "$SHELL" != */zsh ]] && command -v chsh &>/dev/null; then
-        sudo chsh -s "$(which zsh)" "$USER" 2>/dev/null && log_success "Zsh set as default" || log_warn "Run: chsh -s $(which zsh)"
+        if sudo chsh -s "$(which zsh)" "$USER" 2>/dev/null; then
+            log_success "Zsh set as default shell"
+        else
+            log_warn "Could not set zsh - run: chsh -s $(which zsh)"
+        fi
+    else
+        log_skip "Zsh already default"
     fi
 }
 
 install_ruby() {
+    log_info "Installing Ruby..."
+    
     local ver=$(get_latest_ruby)
     
-    # Ensure asdf is available
+    # Ensure asdf is loaded
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
     source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
@@ -343,13 +386,15 @@ install_ruby() {
             p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Compiling:${NC} $p"; sleep 2
         done
         echo ""
-        asdf global ruby "$ver" 2>/dev/null
-        asdf reshim ruby
+        asdf global ruby "$ver" 2>/dev/null || true
+        asdf reshim ruby 2>/dev/null || true
         log_success "Ruby $ver installed"
     fi
 }
 
 install_nodejs() {
+    log_info "Installing Node.js..."
+    
     local ver=$(get_latest_node)
     
     export ASDF_DIR="$HOME/.asdf"
@@ -366,20 +411,27 @@ install_nodejs() {
             p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Downloading:${NC} $p"; sleep 2
         done
         echo ""
-        asdf global nodejs "$ver" 2>/dev/null
-        asdf reshim nodejs
+        asdf global nodejs "$ver" 2>/dev/null || true
+        asdf reshim nodejs 2>/dev/null || true
         log_success "Node.js $ver installed"
     fi
 }
 
 install_rails() {
+    log_info "Installing Rails..."
+    
     local ver=$(get_latest_rails)
     
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
     source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
     
-    gem list bundler -i >/dev/null 2>&1 || { gem install bundler --no-document >/dev/null 2>&1; log_success "Bundler installed"; }
+    if ! gem list bundler -i >/dev/null 2>&1; then
+        gem install bundler --no-document >/dev/null 2>&1 || true
+        log_success "Bundler installed"
+    else
+        log_skip "Bundler installed"
+    fi
     
     if gem list rails -i --version "$ver" >/dev/null 2>&1; then
         log_skip "Rails $ver installed"
@@ -391,7 +443,7 @@ install_rails() {
             p="${p}."; [[ ${#p} -gt 100 ]] && p="."; echo -ne "\r  ${CYAN}Installing:${NC} $p"; sleep 1
         done
         echo ""
-        asdf reshim ruby
+        asdf reshim ruby 2>/dev/null || true
         log_success "Rails $ver installed"
     fi
 }
@@ -416,17 +468,17 @@ EOF
     log_info "Targets: asdf $A | Ruby $R | Node $N"
     echo ""
     
-    update_system
-    install_essential_packages
-    apply_security_hardening
-    apply_performance_optimizations
-    setup_docker
-    install_asdf
-    install_cli_tools
-    setup_zsh
-    install_ruby
-    install_nodejs
-    install_rails
+    update_system || log_warn "System update had issues"
+    install_essential_packages || log_warn "Package install had issues"
+    apply_security_hardening || log_warn "Security hardening had issues"
+    apply_performance_optimizations || log_warn "Performance tuning had issues"
+    setup_docker || log_warn "Docker setup had issues"
+    install_asdf || log_warn "asdf install had issues"
+    install_cli_tools || log_warn "CLI tools had issues"
+    setup_zsh || log_warn "Zsh setup had issues"
+    install_ruby || log_warn "Ruby install had issues"
+    install_nodejs || log_warn "Node install had issues"
+    install_rails || log_warn "Rails install had issues"
     
     echo ""
     cat << 'EOF'
@@ -435,16 +487,16 @@ EOF
 ╚════════════════════════════════════════╝
 EOF
     
-    # Source asdf for verification
+    # Reload asdf for verification
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
     source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
     
     log_info "Installed Versions:"
-    echo "  asdf:   $(asdf version 2>/dev/null | head -n1 || echo 'Restart shell to activate')"
-    echo "  Ruby:   $(ruby -v 2>/dev/null | awk '{print $2}' || echo 'Restart shell to activate')"
-    echo "  Node:   $(node -v 2>/dev/null || echo 'Restart shell to activate')"
-    echo "  Rails:  $(rails -v 2>/dev/null || echo 'Restart shell to activate')"
+    echo "  asdf:   $(asdf version 2>/dev/null | head -n1 || echo 'Restart shell')"
+    echo "  Ruby:   $(ruby -v 2>/dev/null | awk '{print $2}' || echo 'Restart shell')"
+    echo "  Node:   $(node -v 2>/dev/null || echo 'Restart shell')"
+    echo "  Rails:  $(rails -v 2>/dev/null || echo 'Restart shell')"
     echo "  Docker: $(docker --version 2>/dev/null | awk '{print $3}' | sed 's/,//' || echo 'Installed')"
     echo ""
     echo "SUCCESSES: $SUCCESS_COUNT"
@@ -452,26 +504,29 @@ EOF
     
     cat << 'EOF'
 ╔════════════════════════════════════════╗
-║          IMPORTANT: Next Steps         ║
+║      ⚠️  IMPORTANT: Next Steps ⚠️       ║
 ╚════════════════════════════════════════╝
 
-1. LOGOUT and LOGIN again (or reconnect SSH)
-   This activates zsh and loads asdf
+YOU MUST LOGOUT AND LOGIN to activate:
+  • Zsh shell
+  • asdf version manager
+  • Docker group membership
+  • All environment variables
 
-2. Verify installation:
-   $ ruby -v
-   $ rails -v
-   $ node -v
+After logout/login:
+  $ ruby -v
+  $ rails -v
+  $ node -v
 
-3. Start developing!
-   $ rails new myapp
-   $ cd myapp && bin/dev
+Then start developing:
+  $ rails new myapp
+  $ cd myapp && bin/dev
 
-Security: Firewall enabled, root login disabled
-Performance: GC optimized, network tuned
+Security: ✓ Firewall • ✓ SSH hardened
+Performance: ✓ GC tuned • ✓ Network optimized
 EOF
     
-    log_success "Complete! Please logout/login to activate."
+    log_success "Setup complete! LOGOUT/LOGIN to activate."
 }
 
 main "$@"

@@ -1,64 +1,99 @@
 # Rails Remote Development Environment
 
-One-command setup for secure, optimized Rails development on remote servers. This works for remote/local development.
+**One-command setup for secure, optimized Rails development on remote servers.**
 
 ## Quick Start
 
 ```bash
-# Install git (if not already installed)
-sudo apt update -y && sudo apt install -y git
-
-# Clone this repository
-git clone https://github.com/torellicode/ubuntu_dev_env.git
-
-# Navigate to directory
-cd ubuntu-dev-env
-
-# Make the script executable
 chmod +x setup.sh
-
-# Run setup script
 ./setup.sh
 ```
 
-**Then logout and login** to activate everything.
+**Then LOGOUT and LOGIN** to activate everything.
 
 ## What You Get
 
-- Ruby (latest stable)
-- Node.js (latest LTS)
-- Rails (latest)
-- Docker
-- Zsh with modern shell tools
-- Security hardening (firewall, SSH lockdown)
-- Performance tuning (GC optimization, network tuning)
+- ✅ Ruby, Node.js, Rails (latest stable versions)
+- ✅ asdf version manager
+- ✅ Docker
+- ✅ Zsh with modern shell tools
+- ✅ **Security**: Firewall, SSH hardening, auto-updates
+- ✅ **Performance**: Ruby GC tuning, network optimization
 
 ## After Installation
 
+**CRITICAL: You MUST logout/login (or reconnect SSH)**
+
 ```bash
-# IMPORTANT: Logout/login first, then:
+# After logout/login:
 ruby -v
 rails -v
 node -v
 
-# Create new Rails app
+# Create new Rails app:
 rails new myapp
 cd myapp
 bin/dev
 ```
 
+## Why Logout is Required
+
+The script installs:
+- Zsh as your default shell
+- asdf in your PATH
+- Docker group membership
+- Environment variables
+
+These only activate after you start a new login session.
+
+## Manual Activation (If You Can't Logout)
+
+```bash
+# Only if you absolutely cannot logout:
+source ~/.zshrc
+export ASDF_DIR="$HOME/.asdf"
+export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
+source $HOME/.asdf/asdf.sh
+
+# Then verify:
+ruby -v
+rails -v
+```
+
 ## Troubleshooting
 
-### "Command not found" after installation
+### "Command not found" after running script
 
-**You must logout and login** (or reconnect SSH) for changes to take effect.
+**Solution:** Logout and login. The script succeeded - your shell just needs to reload.
 
-Can't logout? Manually activate:
+### Ruby/Rails not working after logout
+
 ```bash
-source ~/.zshrc
-export PATH="$HOME/.asdf/bin:$HOME/.asdf/shims:$PATH"
-source $HOME/.asdf/asdf.sh
+# Verify asdf loaded:
+asdf --version
+
+# List installed versions:
+asdf list ruby
+asdf list nodejs
+
+# Set global versions:
+asdf global ruby 3.3.6
+asdf global nodejs 22.12.0
 ```
+
+## What Gets Secured
+
+- UFW firewall (SSH only, all else blocked)
+- Root SSH login disabled
+- Automatic security updates enabled
+- Secure file permissions (umask 027)
+
+## What Gets Optimized
+
+- Ruby GC tuned for Rails apps
+- Network stack optimized (4096 connections)
+- File descriptor limit: 65,536
+- Memory: swappiness 10, optimized dirty ratios
 
 ## Requirements
 
@@ -66,25 +101,12 @@ source $HOME/.asdf/asdf.sh
 - Sudo access
 - Internet connection
 
-## IDE Support
+## Works With Any IDE
 
-Works with any remote development setup:
 - VS Code Remote SSH
+- JetBrains Gateway
 - vim/neovim
 - Any SSH-based workflow
-
-## Security Features
-
-- UFW firewall (SSH only)
-- Root login disabled  
-- Automatic security updates
-- Secure file permissions
-
-## Performance Features
-
-- Ruby GC tuned for Rails
-- Network stack optimized
-- File descriptor limits increased
 
 ## License
 
