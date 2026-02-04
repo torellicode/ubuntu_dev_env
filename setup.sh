@@ -162,8 +162,7 @@ export RUBY_GC_HEAP_GROWTH_FACTOR=1.1
 export RUBY_GC_MALLOC_LIMIT=90000000
 EOF
         echo "source $HOME/.ruby_env 2>/dev/null || true" >> "$HOME/.bashrc"
-        echo "source $HOME/.ruby_env 2>/dev/null || true" >> "$HOME/.zshrc" 2>/dev/null || true
-        log_success "Ruby GC optimizations configured"
+        log_success "Ruby GC environment file created"
     else
         log_skip "Ruby GC already optimized"
     fi
@@ -424,6 +423,26 @@ setup_zsh() {
     fi
 }
 
+configure_shell_environment() {
+    log_info "Configuring shell environment..."
+
+    # Add ~/.local/bin to PATH for zoxide and other local tools
+    if [[ -f "$HOME/.zshrc" ]] && ! grep -q '$HOME/.local/bin' "$HOME/.zshrc"; then
+        cat >> "$HOME/.zshrc" << 'EOF'
+
+# Add local bin to PATH
+export PATH="$HOME/.local/bin:$PATH"
+EOF
+        log_success "Added ~/.local/bin to PATH"
+    fi
+
+    # Source Ruby GC optimizations
+    if [[ -f "$HOME/.ruby_env" ]] && [[ -f "$HOME/.zshrc" ]] && ! grep -q '.ruby_env' "$HOME/.zshrc"; then
+        echo 'source $HOME/.ruby_env 2>/dev/null || true' >> "$HOME/.zshrc"
+        log_success "Ruby GC optimizations configured for zsh"
+    fi
+}
+
 install_ruby() {
     log_info "Installing Ruby..."
 
@@ -576,6 +595,7 @@ EOF
     # CRITICAL: setup_zsh must run BEFORE install_asdf and install_cli_tools
     # because Oh My Zsh creates/overwrites .zshrc. Other tools append to it.
     setup_zsh || log_warn "Zsh setup had issues"
+    configure_shell_environment || log_warn "Shell environment config had issues"
     install_asdf || log_warn "asdf install had issues"
     install_cli_tools || log_warn "CLI tools had issues"
 
