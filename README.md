@@ -49,7 +49,7 @@ Fresh Ubuntu Server LTS installation (22.04 or 24.04) with:
 
 ```bash
 # Install git (if not already installed)
-sudo apt update && sudo apt install -y git
+sudo apt update -y && sudo apt upgrade -y && sudo apt install -y git
 
 # Clone this repository
 git clone https://github.com/torellicode/ubuntu-dev-env.git
