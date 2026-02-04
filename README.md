@@ -52,10 +52,10 @@ Fresh Ubuntu Server LTS installation (22.04 or 24.04) with:
 sudo apt update && sudo apt install -y git
 
 # Clone this repository
-git clone https://github.com/torellicode/rails-dev-env.git
+git clone https://github.com/torellicode/ubuntu-dev-env.git
 
 # Navigate to directory
-cd rails-dev-env
+cd ubuntu-dev-env
 
 # Make the script executable
 chmod +x setup.sh
