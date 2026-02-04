@@ -1,11 +1,23 @@
 # Rails Remote Development Environment
 
-One-command setup for secure, optimized Rails development on remote servers.
+One-command setup for secure, optimized Rails development on remote servers. This works for remote/local development.
 
 ## Quick Start
 
 ```bash
+# Install git (if not already installed)
+sudo apt update -y && sudo apt install -y git
+
+# Clone this repository
+git clone https://github.com/torellicode/ubuntu_dev_env.git
+
+# Navigate to directory
+cd ubuntu-dev-env
+
+# Make the script executable
 chmod +x setup.sh
+
+# Run setup script
 ./setup.sh
 ```
 
