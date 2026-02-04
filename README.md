@@ -1,6 +1,8 @@
-# Rails Remote Development Environment
+# Ubuntu Rails Development Environment Setup
 
-**One-command setup for secure, optimized Rails development on remote servers.**
+**Automated setup script for a complete Ruby on Rails development environment on Ubuntu.**
+
+Installs and configures Ruby, Node.js, Rails, Docker, and modern CLI tools with security hardening and performance optimizations.
 
 ## Quick Start
 
@@ -9,91 +11,45 @@ chmod +x setup.sh
 ./setup.sh
 ```
 
-**Then LOGOUT and LOGIN** to activate everything.
-
-## What You Get
-
-- ✅ Ruby, Node.js, Rails (latest stable versions)
-- ✅ asdf version manager
-- ✅ Docker
-- ✅ Zsh with modern shell tools
-- ✅ **Security**: Firewall, SSH hardening, auto-updates
-- ✅ **Performance**: Ruby GC tuning, network optimization
-
-## After Installation
-
-**CRITICAL: You MUST logout/login (or reconnect SSH)**
-
+Then reload your shell:
 ```bash
-# After logout/login:
-ruby -v
-rails -v
-node -v
-
-# Create new Rails app:
-rails new myapp
-cd myapp
-bin/dev
+exec zsh
 ```
 
-## Why Logout is Required
+Or logout and login for all changes to take effect (recommended for Docker group membership).
 
-The script installs:
-- Zsh as your default shell
-- asdf in your PATH
-- Docker group membership
-- Environment variables
+## What Gets Installed
 
-These only activate after you start a new login session.
+### Core Development Tools
+- **asdf** - Version manager for Ruby and Node.js
+- **Ruby** - Latest stable version
+- **Node.js** - Latest LTS version
+- **Rails** - Latest stable version
+- **Docker** - Container platform
 
-## Manual Activation (If You Can't Logout)
+### Shell Environment
+- **Zsh** - Modern shell with Oh My Zsh
+- **zsh-autosuggestions** - Command suggestions
+- **zsh-syntax-highlighting** - Syntax highlighting
 
-```bash
-# Only if you absolutely cannot logout:
-source ~/.zshrc
-export ASDF_DIR="$HOME/.asdf"
-export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
-source $HOME/.asdf/asdf.sh
+### CLI Tools
+- **eza** - Modern ls replacement
+- **btop** - Resource monitor
+- **lazygit** - Git TUI
+- **zoxide** - Smart directory jumper
+- **starship** - Fast prompt
 
-# Then verify:
-ruby -v
-rails -v
-```
-
-## Troubleshooting
-
-### "Command not found" after running script
-
-**Solution:** Logout and login. The script succeeded - your shell just needs to reload.
-
-### Ruby/Rails not working after logout
-
-```bash
-# Verify asdf loaded:
-asdf --version
-
-# List installed versions:
-asdf list ruby
-asdf list nodejs
-
-# Set global versions:
-asdf global ruby 3.3.6
-asdf global nodejs 22.12.0
-```
-
-## What Gets Secured
-
-- UFW firewall (SSH only, all else blocked)
+### Security Hardening
+- UFW firewall (SSH only)
 - Root SSH login disabled
-- Automatic security updates enabled
+- Automatic security updates
 - Secure file permissions (umask 027)
 
-## What Gets Optimized
-
-- Ruby GC tuned for Rails apps
-- Network stack optimized (4096 connections)
-- File descriptor limit: 65,536
-- Memory: swappiness 10, optimized dirty ratios
+### Performance Optimizations
+- Ruby GC tuning for Rails
+- Network stack optimization
+- Increased file descriptor limits
+- Optimized memory settings
 
 ## Requirements
 
@@ -101,12 +57,123 @@ asdf global nodejs 22.12.0
 - Sudo access
 - Internet connection
 
-## Works With Any IDE
+## Verification
 
-- VS Code Remote SSH
-- JetBrains Gateway
-- vim/neovim
-- Any SSH-based workflow
+After reloading your shell, verify the installation:
+
+```bash
+./verify.sh
+```
+
+Or manually check:
+
+```bash
+asdf --version
+ruby -v
+rails -v
+node -v
+docker --version
+```
+
+## Troubleshooting
+
+### Commands not found after running setup.sh
+
+**Solution:** Reload your shell with `exec zsh` or logout and login.
+
+### Ruby/Rails still not available after reload
+
+```bash
+# Check if asdf is loaded
+asdf --version
+
+# If not, manually source it
+source ~/.zshrc
+
+# List installed versions
+asdf list ruby
+asdf list nodejs
+
+# Ensure global versions are set
+asdf global ruby <version>
+asdf global nodejs <version>
+```
+
+### Docker permission denied
+
+Docker group membership requires logout/login to take effect. After logging back in:
+
+```bash
+docker ps
+```
+
+## Usage Examples
+
+### Create a new Rails app
+
+```bash
+rails new myapp --database=postgresql
+cd myapp
+bin/setup
+bin/dev
+```
+
+### Install specific Ruby version
+
+```bash
+asdf install ruby 3.2.0
+asdf global ruby 3.2.0
+```
+
+### Install specific Node version
+
+```bash
+asdf install nodejs 20.11.0
+asdf global nodejs 20.11.0
+```
+
+## Advanced Options
+
+### Verbose mode
+
+Run with verbose output to debug issues:
+
+```bash
+./setup.sh -v
+```
+
+## What Gets Configured
+
+### Shell Configuration
+- `~/.zshrc` - Configured with asdf, zoxide, and starship
+- `~/.bashrc` - Backup shell configuration
+- `~/.ruby_env` - Ruby GC environment variables
+
+### System Configuration
+- `/etc/sysctl.d/99-rails-performance.conf` - Performance tuning
+- `/etc/security/limits.conf` - File descriptor limits
+- UFW firewall rules
+
+## Uninstallation
+
+To remove components installed by this script:
+
+```bash
+# Remove asdf and installed versions
+rm -rf ~/.asdf
+
+# Remove Oh My Zsh
+rm -rf ~/.oh-my-zsh
+
+# Remove CLI tools
+sudo rm /usr/local/bin/{eza,lazygit,starship,zoxide}
+
+# Remove Docker (optional)
+sudo apt remove docker-ce docker-ce-cli containerd.io
+
+# Restore original shell
+chsh -s $(which bash)
+```
 
 ## License
 

@@ -45,19 +45,23 @@ show_spinner() {
 }
 
 get_latest_github_release() {
-    curl -s "https://api.github.com/repos/$1/releases/latest" 2>/dev/null | grep '"tag_name"' | sed -E 's/.*"v?([^"]+)".*/\1/' | head -1 || echo "$2"
+    local result=$(curl --connect-timeout 5 -s "https://api.github.com/repos/$1/releases/latest" 2>/dev/null | grep '"tag_name"' | sed -E 's/.*"v?([^"]+)".*/\1/' | head -1)
+    echo "${result:-$2}"
 }
 
 get_latest_ruby() {
-    curl -s https://www.ruby-lang.org/en/downloads/ 2>/dev/null | grep -oP 'Ruby \K[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "3.3.6"
+    local result=$(curl --connect-timeout 5 -s https://www.ruby-lang.org/en/downloads/ 2>/dev/null | grep -oP 'Ruby \K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+    echo "${result:-3.3.6}"
 }
 
 get_latest_node() {
-    curl -s https://nodejs.org/dist/index.json 2>/dev/null | grep -oP '"version":"v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "22.12.0"
+    local result=$(curl --connect-timeout 5 -s https://nodejs.org/dist/index.json 2>/dev/null | grep -oP '"version":"v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+    echo "${result:-22.12.0}"
 }
 
 get_latest_rails() {
-    curl -s https://rubygems.org/api/v1/gems/rails.json 2>/dev/null | grep -oP '"version":"\K[^"]+' | head -1 || echo "8.0.1"
+    local result=$(curl --connect-timeout 5 -s https://rubygems.org/api/v1/gems/rails.json 2>/dev/null | grep -oP '"version":"\K[^"]+' | head -1)
+    echo "${result:-8.0.1}"
 }
 
 get_latest_asdf() {
@@ -205,13 +209,16 @@ install_essential_packages() {
 
 setup_docker() {
     log_info "Setting up Docker..."
-    
+
     if command -v docker &>/dev/null; then
         log_skip "Docker installed"
     else
-        curl -fsSL https://get.docker.com | sh >/dev/null 2>&1 &
-        show_spinner $! "Installing Docker"
-        log_success "Docker installed"
+        if curl -fsSL https://get.docker.com 2>/dev/null | sh >/dev/null 2>&1; then
+            log_success "Docker installed"
+        else
+            log_warn "Docker installation failed - skipping"
+            return 0
+        fi
     fi
     
     if groups | grep -q docker; then
@@ -231,29 +238,51 @@ setup_docker() {
 
 install_asdf() {
     log_info "Installing asdf..."
-    
+
     local ver=$(get_latest_asdf)
-    
+
     if [[ -d "$HOME/.asdf" ]]; then
         log_skip "asdf exists"
     else
-        git clone https://github.com/asdf-vm/asdf.git "$HOME/.asdf" --branch "v$ver" >/dev/null 2>&1 &
-        show_spinner $! "Cloning asdf $ver"
-        log_success "asdf $ver installed"
+        if git clone https://github.com/asdf-vm/asdf.git "$HOME/.asdf" --branch "v$ver" >/dev/null 2>&1; then
+            log_success "asdf $ver installed"
+        else
+            log_error "Failed to clone asdf - check network connection"
+            return 1
+        fi
+    fi
+
+    # Verify asdf is actually installed
+    if [[ ! -f "$HOME/.asdf/asdf.sh" ]]; then
+        log_error "asdf installation incomplete"
+        return 1
     fi
     
-    # Add to shell configs
-    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-        if [[ -f "$rc" ]] && ! grep -q "asdf.sh" "$rc"; then
-            cat >> "$rc" << 'EOF'
+    # Add to bashrc
+    if [[ -f "$HOME/.bashrc" ]] && ! grep -q "asdf.sh" "$HOME/.bashrc"; then
+        cat >> "$HOME/.bashrc" << 'EOF'
 
 # asdf version manager
 export ASDF_DIR="$HOME/.asdf"
 export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
 . "$HOME/.asdf/asdf.sh"
+. "$HOME/.asdf/completions/asdf.bash"
 EOF
-        fi
-    done
+    fi
+
+    # Add to zshrc with proper zsh completion
+    if [[ -f "$HOME/.zshrc" ]] && ! grep -q "asdf.sh" "$HOME/.zshrc"; then
+        cat >> "$HOME/.zshrc" << 'EOF'
+
+# asdf version manager
+export ASDF_DIR="$HOME/.asdf"
+export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
+. "$HOME/.asdf/asdf.sh"
+# zsh completion
+fpath=(${ASDF_DIR}/completions $fpath)
+autoload -Uz compinit && compinit
+EOF
+    fi
     
     # Activate in current session
     export ASDF_DIR="$HOME/.asdf"
@@ -276,9 +305,11 @@ install_cli_tools() {
     
     # eza
     if ! command -v eza &>/dev/null; then
-        wget -qO- "https://github.com/eza-community/eza/releases/latest/download/eza_x86_64-unknown-linux-gnu.tar.gz" 2>/dev/null | sudo tar xz -C /usr/local/bin 2>/dev/null &
-        show_spinner $! "Installing eza"
-        log_success "eza installed"
+        if wget -qO- "https://github.com/eza-community/eza/releases/latest/download/eza_x86_64-unknown-linux-gnu.tar.gz" 2>/dev/null | sudo tar xz -C /usr/local/bin 2>/dev/null; then
+            log_success "eza installed"
+        else
+            log_warn "eza installation failed - skipping"
+        fi
     else
         log_skip "eza installed"
     fi
@@ -295,33 +326,56 @@ install_cli_tools() {
     # lazygit
     if ! command -v lazygit &>/dev/null; then
         local lv=$(get_latest_github_release "jesseduffield/lazygit" "0.44.1")
-        curl -sLo /tmp/lg.tar.gz "https://github.com/jesseduffield/lazygit/releases/download/v${lv}/lazygit_${lv}_Linux_x86_64.tar.gz" 2>/dev/null
-        sudo tar xf /tmp/lg.tar.gz -C /usr/local/bin lazygit 2>/dev/null
-        rm /tmp/lg.tar.gz 2>/dev/null &
-        show_spinner $! "Installing lazygit"
-        log_success "lazygit installed"
+        if curl -sLo /tmp/lg.tar.gz "https://github.com/jesseduffield/lazygit/releases/download/v${lv}/lazygit_${lv}_Linux_x86_64.tar.gz" 2>/dev/null; then
+            sudo tar xf /tmp/lg.tar.gz -C /usr/local/bin lazygit 2>/dev/null
+            rm -f /tmp/lg.tar.gz 2>/dev/null
+            log_success "lazygit installed"
+        else
+            rm -f /tmp/lg.tar.gz 2>/dev/null
+            log_warn "lazygit download failed - skipping"
+        fi
     else
         log_skip "lazygit installed"
     fi
     
     # zoxide
     if ! command -v zoxide &>/dev/null; then
-        curl -sSfL https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh 2>/dev/null | sh >/dev/null 2>&1 &
-        show_spinner $! "Installing zoxide"
-        
-        for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-            [[ -f "$rc" ]] && ! grep -q 'zoxide init' "$rc" && echo 'eval "$(zoxide init bash)"' >> "$rc"
-        done
-        log_success "zoxide installed"
+        if curl -sSfL https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh 2>/dev/null | sh >/dev/null 2>&1; then
+            # Add to bashrc
+            if [[ -f "$HOME/.bashrc" ]] && ! grep -q 'zoxide init' "$HOME/.bashrc"; then
+                echo 'eval "$(zoxide init bash)"' >> "$HOME/.bashrc"
+            fi
+
+            # Add to zshrc
+            if [[ -f "$HOME/.zshrc" ]] && ! grep -q 'zoxide init' "$HOME/.zshrc"; then
+                echo 'eval "$(zoxide init zsh)"' >> "$HOME/.zshrc"
+            fi
+
+            log_success "zoxide installed"
+        else
+            log_warn "zoxide installation failed - skipping"
+        fi
     else
         log_skip "zoxide installed"
     fi
     
     # starship
     if ! command -v starship &>/dev/null; then
-        curl -sS https://starship.rs/install.sh 2>/dev/null | sh -s -- -y >/dev/null 2>&1 &
-        show_spinner $! "Installing starship"
-        log_success "starship installed"
+        if curl -sS https://starship.rs/install.sh 2>/dev/null | sh -s -- -y >/dev/null 2>&1; then
+            # Add to bashrc
+            if [[ -f "$HOME/.bashrc" ]] && ! grep -q 'starship init' "$HOME/.bashrc"; then
+                echo 'eval "$(starship init bash)"' >> "$HOME/.bashrc"
+            fi
+
+            # Add to zshrc
+            if [[ -f "$HOME/.zshrc" ]] && ! grep -q 'starship init' "$HOME/.zshrc"; then
+                echo 'eval "$(starship init zsh)"' >> "$HOME/.zshrc"
+            fi
+
+            log_success "starship installed"
+        else
+            log_warn "starship installation failed - skipping"
+        fi
     else
         log_skip "starship installed"
     fi
@@ -368,14 +422,17 @@ setup_zsh() {
 
 install_ruby() {
     log_info "Installing Ruby..."
-    
+
     local ver=$(get_latest_ruby)
-    
+
     # Ensure asdf is loaded
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
-    source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-    
+    if ! source "$HOME/.asdf/asdf.sh" 2>/dev/null; then
+        log_error "asdf not found - cannot install Ruby"
+        return 1
+    fi
+
     if asdf list ruby 2>/dev/null | grep -q "$ver"; then
         log_skip "Ruby $ver installed"
     else
@@ -385,54 +442,84 @@ install_ruby() {
         while kill -0 $pid 2>/dev/null; do
             p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Compiling:${NC} $p"; sleep 2
         done
+        wait $pid
+        local exit_code=$?
         echo ""
-        asdf global ruby "$ver" 2>/dev/null || true
-        asdf reshim ruby 2>/dev/null || true
-        log_success "Ruby $ver installed"
+
+        if [[ $exit_code -eq 0 ]]; then
+            asdf global ruby "$ver" 2>/dev/null || true
+            asdf reshim ruby 2>/dev/null || true
+            log_success "Ruby $ver installed"
+        else
+            log_error "Ruby installation failed - check build dependencies"
+            return 1
+        fi
     fi
 }
 
 install_nodejs() {
     log_info "Installing Node.js..."
-    
+
     local ver=$(get_latest_node)
-    
+
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
-    source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-    
+    if ! source "$HOME/.asdf/asdf.sh" 2>/dev/null; then
+        log_error "asdf not found - cannot install Node.js"
+        return 1
+    fi
+
     if asdf list nodejs 2>/dev/null | grep -q "$ver"; then
         log_skip "Node.js $ver installed"
     else
-        log_info "Installing Node.js $ver..."
+        log_info "Installing Node.js $ver (2-3 min)..."
         asdf install nodejs "$ver" 2>&1 >/dev/null &
         local pid=$! p=""
         while kill -0 $pid 2>/dev/null; do
             p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Downloading:${NC} $p"; sleep 2
         done
+        wait $pid
+        local exit_code=$?
         echo ""
-        asdf global nodejs "$ver" 2>/dev/null || true
-        asdf reshim nodejs 2>/dev/null || true
-        log_success "Node.js $ver installed"
+
+        if [[ $exit_code -eq 0 ]]; then
+            asdf global nodejs "$ver" 2>/dev/null || true
+            asdf reshim nodejs 2>/dev/null || true
+            log_success "Node.js $ver installed"
+        else
+            log_error "Node.js installation failed"
+            return 1
+        fi
     fi
 }
 
 install_rails() {
     log_info "Installing Rails..."
-    
+
     local ver=$(get_latest_rails)
-    
+
     export ASDF_DIR="$HOME/.asdf"
     export PATH="$ASDF_DIR/bin:$ASDF_DIR/shims:$PATH"
-    source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-    
+    if ! source "$HOME/.asdf/asdf.sh" 2>/dev/null; then
+        log_error "asdf not found - cannot install Rails"
+        return 1
+    fi
+
+    if ! command -v gem &>/dev/null; then
+        log_error "Ruby not installed - cannot install Rails"
+        return 1
+    fi
+
     if ! gem list bundler -i >/dev/null 2>&1; then
-        gem install bundler --no-document >/dev/null 2>&1 || true
-        log_success "Bundler installed"
+        if gem install bundler --no-document >/dev/null 2>&1; then
+            log_success "Bundler installed"
+        else
+            log_warn "Bundler installation failed"
+        fi
     else
         log_skip "Bundler installed"
     fi
-    
+
     if gem list rails -i --version "$ver" >/dev/null 2>&1; then
         log_skip "Rails $ver installed"
     else
@@ -442,9 +529,17 @@ install_rails() {
         while kill -0 $pid 2>/dev/null; do
             p="${p}."; [[ ${#p} -gt 100 ]] && p="."; echo -ne "\r  ${CYAN}Installing:${NC} $p"; sleep 1
         done
+        wait $pid
+        local exit_code=$?
         echo ""
-        asdf reshim ruby 2>/dev/null || true
-        log_success "Rails $ver installed"
+
+        if [[ $exit_code -eq 0 ]]; then
+            asdf reshim ruby 2>/dev/null || true
+            log_success "Rails $ver installed"
+        else
+            log_error "Rails installation failed"
+            return 1
+        fi
     fi
 }
 
@@ -507,13 +602,17 @@ EOF
 ║      ⚠️  IMPORTANT: Next Steps ⚠️       ║
 ╚════════════════════════════════════════╝
 
-YOU MUST LOGOUT AND LOGIN to activate:
-  • Zsh shell
-  • asdf version manager
-  • Docker group membership
-  • All environment variables
+To activate everything, choose ONE:
 
-After logout/login:
+Option 1 (RECOMMENDED): Logout and login
+  This ensures all changes take effect properly.
+
+Option 2 (Quick test): Reload shell in current session
+  $ exec zsh
+  Note: Docker group membership still requires logout.
+
+After reloading shell, verify installation:
+  $ asdf --version
   $ ruby -v
   $ rails -v
   $ node -v

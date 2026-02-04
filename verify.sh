@@ -34,17 +34,6 @@ check_command() {
     fi
 }
 
-check_file() {
-    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
-    if [ -f "$1" ]; then
-        echo -e "${GREEN}✓${NC} $2 exists"
-        PASSED_CHECKS=$((PASSED_CHECKS + 1))
-    else
-        echo -e "${RED}✗${NC} $2 not found"
-        FAILED_CHECKS=$((FAILED_CHECKS + 1))
-    fi
-}
-
 check_directory() {
     TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
     if [ -d "$1" ]; then
@@ -62,7 +51,18 @@ check_service() {
         echo -e "${GREEN}✓${NC} $1 service running"
         PASSED_CHECKS=$((PASSED_CHECKS + 1))
     else
-        echo -e "${YELLOW}!${NC} $1 service not running"
+        echo -e "${RED}✗${NC} $1 service not running"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
+}
+
+check_shell_config() {
+    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+    if grep -q "$2" "$1" 2>/dev/null; then
+        echo -e "${GREEN}✓${NC} $3 configured in $(basename $1)"
+        PASSED_CHECKS=$((PASSED_CHECKS + 1))
+    else
+        echo -e "${RED}✗${NC} $3 not configured in $(basename $1)"
         FAILED_CHECKS=$((FAILED_CHECKS + 1))
     fi
 }
@@ -73,82 +73,129 @@ check_command "git" "--version"
 check_command "curl" "--version"
 check_command "wget" "--version"
 check_command "vim" "--version"
+check_command "gcc" "--version"
 echo ""
 
-echo "Checking Shell & Terminal..."
+echo "Checking Shell..."
 echo "----------------------------"
 check_command "zsh" "--version"
-check_command "tmux" "-V"
 check_directory "$HOME/.oh-my-zsh" "Oh My Zsh"
 check_directory "$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions" "zsh-autosuggestions"
 check_directory "$HOME/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting" "zsh-syntax-highlighting"
 echo ""
 
-echo "Checking Version Managers..."
+echo "Checking asdf Version Manager..."
 echo "----------------------------"
 check_directory "$HOME/.asdf" "asdf"
+check_shell_config "$HOME/.zshrc" "asdf.sh" "asdf"
+check_shell_config "$HOME/.zshrc" "ASDF_DIR" "asdf environment"
+
 if [ -f "$HOME/.asdf/asdf.sh" ]; then
     source "$HOME/.asdf/asdf.sh"
     check_command "asdf" "version"
+
+    # Check for asdf plugins
+    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+    if asdf plugin list 2>/dev/null | grep -q "ruby"; then
+        echo -e "${GREEN}✓${NC} asdf ruby plugin installed"
+        PASSED_CHECKS=$((PASSED_CHECKS + 1))
+    else
+        echo -e "${RED}✗${NC} asdf ruby plugin not found"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
+
+    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+    if asdf plugin list 2>/dev/null | grep -q "nodejs"; then
+        echo -e "${GREEN}✓${NC} asdf nodejs plugin installed"
+        PASSED_CHECKS=$((PASSED_CHECKS + 1))
+    else
+        echo -e "${RED}✗${NC} asdf nodejs plugin not found"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
 fi
 echo ""
 
-echo "Checking Modern CLI Tools..."
+echo "Checking CLI Tools..."
 echo "----------------------------"
 check_command "eza" "--version"
-check_command "batcat" "--version"
-check_command "rg" "--version"
-check_command "fzf" "--version"
 check_command "btop" "--version"
-check_command "ncdu" "--version"
 check_command "lazygit" "--version"
 check_command "zoxide" "--version"
 check_command "starship" "--version"
-check_command "gh" "--version"
-check_command "tmuxinator" "version"
+check_shell_config "$HOME/.zshrc" "zoxide init" "zoxide"
+check_shell_config "$HOME/.zshrc" "starship init" "starship"
 echo ""
 
 echo "Checking Docker..."
 echo "----------------------------"
 check_command "docker" "--version"
-check_command "docker" "compose version"
 check_service "docker"
-echo ""
 
-echo "Checking Dotfiles..."
-echo "----------------------------"
-check_file "$HOME/.zshrc" ".zshrc"
-check_file "$HOME/.tmux.conf" ".tmux.conf"
-check_file "$HOME/.gitconfig" ".gitconfig"
-check_file "$HOME/.vimrc" ".vimrc"
-check_file "$HOME/.config/starship.toml" "starship.toml"
-check_file "$HOME/.config/tmuxinator/rails.yml" "tmuxinator Rails template"
-echo ""
-
-echo "Checking Documentation..."
-echo "----------------------------"
-check_file "$HOME/QUICK_START.md" "Quick Start Guide"
-check_file "$HOME/TOOLS_REFERENCE.md" "Tools Reference"
-echo ""
-
-echo "Checking System Configuration..."
-echo "----------------------------"
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
-if ! swapon --show | grep -q .; then
-    echo -e "${GREEN}✓${NC} Swap is disabled"
+if groups | grep -q docker; then
+    echo -e "${GREEN}✓${NC} User in docker group"
     PASSED_CHECKS=$((PASSED_CHECKS + 1))
 else
-    echo -e "${YELLOW}!${NC} Swap is still enabled"
+    echo -e "${RED}✗${NC} User not in docker group"
+    FAILED_CHECKS=$((FAILED_CHECKS + 1))
+fi
+echo ""
+
+echo "Checking Security & Performance..."
+echo "----------------------------"
+TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+if sudo ufw status 2>/dev/null | grep -q "Status: active"; then
+    echo -e "${GREEN}✓${NC} Firewall enabled"
+    PASSED_CHECKS=$((PASSED_CHECKS + 1))
+else
+    echo -e "${YELLOW}!${NC} Firewall not active"
     FAILED_CHECKS=$((FAILED_CHECKS + 1))
 fi
 
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
-if systemctl is-active --quiet qemu-guest-agent; then
-    echo -e "${GREEN}✓${NC} Qemu Guest Agent running"
+if [ -f /etc/sysctl.d/99-rails-performance.conf ]; then
+    echo -e "${GREEN}✓${NC} Performance tuning applied"
     PASSED_CHECKS=$((PASSED_CHECKS + 1))
 else
-    echo -e "${YELLOW}!${NC} Qemu Guest Agent not running (OK if not on Proxmox)"
+    echo -e "${RED}✗${NC} Performance tuning not found"
     FAILED_CHECKS=$((FAILED_CHECKS + 1))
+fi
+
+check_shell_config "$HOME/.ruby_env" "RUBY_GC" "Ruby GC optimization"
+check_shell_config "$HOME/.zshrc" ".ruby_env" "Ruby GC sourced"
+echo ""
+
+echo "Checking Installed Runtimes..."
+echo "----------------------------"
+if [ -f "$HOME/.asdf/asdf.sh" ]; then
+    source "$HOME/.asdf/asdf.sh"
+
+    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+    if command -v ruby &> /dev/null; then
+        echo -e "${GREEN}✓${NC} Ruby installed: $(ruby -v 2>&1 | awk '{print $2}')"
+        PASSED_CHECKS=$((PASSED_CHECKS + 1))
+    else
+        echo -e "${YELLOW}!${NC} Ruby not yet installed (run: asdf install ruby latest)"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
+
+    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+    if command -v node &> /dev/null; then
+        echo -e "${GREEN}✓${NC} Node.js installed: $(node -v 2>&1)"
+        PASSED_CHECKS=$((PASSED_CHECKS + 1))
+    else
+        echo -e "${YELLOW}!${NC} Node.js not yet installed (run: asdf install nodejs latest)"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
+
+    TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+    if command -v rails &> /dev/null; then
+        echo -e "${GREEN}✓${NC} Rails installed: $(rails -v 2>&1)"
+        PASSED_CHECKS=$((PASSED_CHECKS + 1))
+    else
+        echo -e "${YELLOW}!${NC} Rails not yet installed (run: gem install rails)"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
 fi
 echo ""
 
@@ -163,18 +210,26 @@ echo ""
 if [ $FAILED_CHECKS -eq 0 ]; then
     echo -e "${GREEN}✓ All checks passed!${NC}"
     echo ""
-    echo "Next steps:"
-    echo "  1. Restart your shell: exec zsh"
-    echo "  2. Install Ruby: asdf install ruby 3.3.0"
-    echo "  3. Install Node: asdf install nodejs 20.11.1"
-    echo "  4. Read the quick start: cat ~/QUICK_START.md"
+    echo "Your Rails development environment is ready!"
+    echo ""
+    echo "Start developing:"
+    echo "  $ rails new myapp"
+    echo "  $ cd myapp && bin/dev"
     exit 0
 elif [ $FAILED_CHECKS -le 3 ]; then
     echo -e "${YELLOW}⚠ Some checks failed, but installation is mostly complete${NC}"
-    echo "Review failed items above and fix if necessary."
+    echo "Review failed items above."
+    echo ""
+    echo "If Ruby/Node/Rails are not installed yet:"
+    echo "  $ source ~/.zshrc"
+    echo "  $ asdf install ruby latest"
+    echo "  $ asdf install nodejs latest"
+    echo "  $ asdf global ruby <version>"
+    echo "  $ asdf global nodejs <version>"
+    echo "  $ gem install rails"
     exit 0
 else
     echo -e "${RED}✗ Multiple checks failed. Please review the installation.${NC}"
-    echo "Try running setup.sh again or check the logs."
+    echo "Try running setup.sh again or check the output above."
     exit 1
 fi
