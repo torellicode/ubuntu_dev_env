@@ -1,12 +1,10 @@
 # Ubuntu Rails Development Environment Setup
 
-**Automated setup script for a complete Ruby on Rails development environment on Ubuntu.**
+**Automated setup script for an opinionated Ruby on Rails development environment on Ubuntu.**
 
 Installs and configures Ruby, Node.js, Rails, Docker, and modern CLI tools. This can be run on a brand new installation of Ubuntu Desktop or Ubuntu Server. 
 
-------------------------
 ## Quick Start
-------------------------
 
 ### Step 1:
 ```bash
@@ -37,12 +35,8 @@ Lastly, run the verify script to verify the installation:
 ```bash
 ./verify.sh
 ```
-------------------------
 ## What Gets Installed
-------------------------
 {{ADD CONTENT HERE}}
 
-------------------------
 ## Alias Shortcuts
-------------------------
 {{ADD CONTENT HERE}}

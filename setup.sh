@@ -113,48 +113,89 @@ collect_user_preferences() {
     echo ""
 
     # Docker installation
-    echo -e "${CYAN}Docker:${NC} Container platform for running databases, services, and applications"
-    echo -n "Install Docker? (Y/n): "
-    read -r response
-    INSTALL_DOCKER="true"
-    if [[ "$response" =~ ^[Nn]$ ]]; then
-        INSTALL_DOCKER="false"
-    fi
+    while true; do
+        echo -e "${CYAN}Docker:${NC} Container platform for running databases, services, and applications"
+        echo -e "${GREEN}Recommended: Yes${NC}"
+        echo -n "Install Docker? (Y/n): "
+        read -r response
+
+        if [[ "$response" =~ ^[Yy]$ ]] || [[ -z "$response" ]]; then
+            INSTALL_DOCKER="true"
+            log_success "Docker will be installed"
+            break
+        elif [[ "$response" =~ ^[Nn]$ ]]; then
+            INSTALL_DOCKER="false"
+            log_info "Docker installation will be skipped"
+            break
+        else
+            log_error "Invalid input. Please enter Y or n"
+        fi
+    done
     echo ""
 
     # Zsh as default shell
     if [[ "$SHELL" != */zsh ]] && command -v chsh &>/dev/null; then
-        echo -e "${CYAN}Zsh:${NC} Modern shell with better autocompletion and features than bash"
-        echo -n "Set Zsh as default shell (requires logout)? (Y/n): "
-        read -r response
-        SET_ZSH_DEFAULT="true"
-        if [[ "$response" =~ ^[Nn]$ ]]; then
-            SET_ZSH_DEFAULT="false"
-        fi
+        while true; do
+            echo -e "${CYAN}Zsh:${NC} Modern shell with better autocompletion and features than bash"
+            echo -e "${GREEN}Recommended: Yes${NC}"
+            echo -n "Set Zsh as default shell (requires logout)? (Y/n): "
+            read -r response
+
+            if [[ "$response" =~ ^[Yy]$ ]] || [[ -z "$response" ]]; then
+                SET_ZSH_DEFAULT="true"
+                log_success "Zsh will be set as default shell"
+                break
+            elif [[ "$response" =~ ^[Nn]$ ]]; then
+                SET_ZSH_DEFAULT="false"
+                log_info "Zsh will not be set as default"
+                break
+            else
+                log_error "Invalid input. Please enter Y or n"
+            fi
+        done
         echo ""
     else
         SET_ZSH_DEFAULT="false"
     fi
 
     # Enhanced CLI tools and shell configuration
-    echo -e "${CYAN}Enhanced Tools Suite:${NC}"
-    echo "  Includes:"
-    echo "    • Helpful shell aliases (ll, la, gs, gp, gst, etc.)"
-    echo "    • Better git defaults and shortcuts"
-    echo "    • Productivity shortcuts for Rails development"
-    echo "    • Enhanced command history and navigation"
-    echo "    • Color-coded output and improved prompts"
-    echo -n "Install enhanced CLI tools and shell configuration? (Y/n): "
-    read -r response
-    INSTALL_ENHANCED_TOOLS="true"
-    if [[ "$response" =~ ^[Nn]$ ]]; then
-        INSTALL_ENHANCED_TOOLS="false"
-    fi
+    while true; do
+        echo -e "${CYAN}Enhanced Tools Suite:${NC}"
+        echo "  Includes:"
+        echo "    • Helpful shell aliases (ll, la, gs, gp, gst, etc.)"
+        echo "    • Better git defaults and shortcuts"
+        echo "    • Productivity shortcuts for Rails development"
+        echo "    • Enhanced command history and navigation"
+        echo "    • Color-coded output and improved prompts"
+        echo -e "${GREEN}Recommended: Yes${NC}"
+        echo -n "Install enhanced CLI tools and shell configuration? (Y/n): "
+        read -r response
+
+        if [[ "$response" =~ ^[Yy]$ ]] || [[ -z "$response" ]]; then
+            INSTALL_ENHANCED_TOOLS="true"
+            log_success "Enhanced tools will be installed"
+            break
+        elif [[ "$response" =~ ^[Nn]$ ]]; then
+            INSTALL_ENHANCED_TOOLS="false"
+            log_info "Enhanced tools will be skipped"
+            break
+        else
+            log_error "Invalid input. Please enter Y or n"
+        fi
+    done
     echo ""
 
-    log_info "Configuration complete. Installation will now proceed unattended."
+    # Configuration summary
+    log_info "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    log_info "Configuration Summary:"
+    echo -e "  Docker:         ${INSTALL_DOCKER}"
+    echo -e "  Zsh Default:    ${SET_ZSH_DEFAULT}"
+    echo -e "  Enhanced Tools: ${INSTALL_ENHANCED_TOOLS}"
+    log_info "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
-    sleep 2
+    log_info "Installation will now proceed unattended with above configuration."
+    echo ""
+    sleep 3
 }
 
 # ============================================================================
