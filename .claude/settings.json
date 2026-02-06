@@ -1,0 +1,84 @@
+{
+  "permissions": {
+    "description": "Permission rules for safe Rails development",
+    "allow": [
+      "Bash(bundle exec rails *)",
+      "Bash(bundle exec rspec *)",
+      "Bash(bundle exec rubocop *)",
+      "Bash(bundle exec brakeman *)",
+      "Bash(bundle *)",
+      "Bash(git *)",
+      "Bash(npm *)",
+      "Bash(yarn *)",
+      "Edit(app/**)",
+      "Edit(spec/**)",
+      "Edit(config/**)",
+      "Edit(db/migrate/**)",
+      "Edit(lib/**)",
+      "Edit(Gemfile)",
+      "Edit(Gemfile.lock)",
+      "Read(*)"
+    ],
+    "deny": [
+      "Edit(config/credentials.yml.enc)",
+      "Edit(config/master.key)",
+      "Edit(.env)",
+      "Edit(.env.*)",
+      "Bash(*master.key*)",
+      "Bash(*credentials*)"
+    ],
+    "prompt": [
+      "Bash(rails db:drop*)",
+      "Bash(rails db:reset*)",
+      "Bash(git push*)",
+      "Bash(git force*)",
+      "Bash(rm -rf*)",
+      "Edit(config/database.yml)"
+    ]
+  },
+  "hooks": {
+    "description": "Automated workflows triggered on events",
+    "examples": {
+      "post-edit-linter": {
+        "description": "Auto-run RuboCop after editing Ruby files",
+        "trigger": "after_edit",
+        "pattern": "**/*.rb",
+        "command": "bundle exec rubocop -A {file_path}",
+        "enabled": false
+      },
+      "pre-commit-tests": {
+        "description": "Run tests before git commit",
+        "trigger": "before_commit",
+        "command": "bundle exec rspec",
+        "enabled": false
+      }
+    }
+  },
+  "aliases": {
+    "description": "Custom command aliases for common operations",
+    "test": "bundle exec rspec",
+    "lint": "bundle exec rubocop -A",
+    "security": "bundle exec brakeman --no-pager && bundle exec bundle-audit check",
+    "migrate": "bundle exec rails db:migrate",
+    "rollback": "bundle exec rails db:rollback",
+    "console": "bundle exec rails console",
+    "routes": "bundle exec rails routes",
+    "server": "bundle exec rails server"
+  },
+  "notes": [
+    "This file configures Claude Code's behavior for this Rails project",
+    "",
+    "Permissions:",
+    "- 'allow': Operations that run without prompting",
+    "- 'deny': Operations that are blocked entirely",
+    "- 'prompt': Operations that require user confirmation",
+    "",
+    "Hooks:",
+    "- Automate common tasks after certain events",
+    "- Keep 'enabled: false' initially, enable as needed",
+    "",
+    "Aliases:",
+    "- Shortcuts for frequently used commands",
+    "- Use like: 'Run test command' or 'Run lint'"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "description": "GitHub integration for PR reviews, issues, and repository operations",
+      "enabled": false,
+      "setup_instructions": "Enable after authenticating with GitHub CLI: gh auth login"
+    },
+    "postgresql": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-postgres"],
+      "env": {
+        "DATABASE_URL": "${RAILS_DATABASE_URL:-postgresql://localhost/myapp_development}"
+      },
+      "description": "Direct PostgreSQL access for schema inspection and read-only queries",
+      "enabled": false,
+      "setup_instructions": "Set RAILS_DATABASE_URL environment variable. For production, use read-only credentials."
+    },
+    "redis": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-redis"],
+      "env": {
+        "REDIS_URL": "${REDIS_URL:-redis://localhost:6379}"
+      },
+      "description": "Redis cache inspection and management",
+      "enabled": false,
+      "setup_instructions": "Set REDIS_URL environment variable"
+    },
+    "sentry": {
+      "type": "http",
+      "url": "https://mcp.sentry.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SENTRY_AUTH_TOKEN}"
+      },
+      "description": "Sentry error tracking integration for production monitoring",
+      "enabled": false,
+      "setup_instructions": "Get auth token from Sentry.io settings and set SENTRY_AUTH_TOKEN"
+    }
+  },
+  "notes": [
+    "MCP servers connect Claude to external services for enhanced capabilities",
+    "All servers are disabled by default for security",
+    "Enable only the servers you need",
+    "Use environment variables for sensitive credentials",
+    "For production databases, ALWAYS use read-only credentials",
+    "",
+    "To enable a server:",
+    "1. Follow the setup_instructions for that server",
+    "2. Set required environment variables",
+    "3. Change 'enabled' to true",
+    "4. Restart Claude Code",
+    "",
+    "Example environment variables (.env):",
+    "RAILS_DATABASE_URL=postgresql://readonly:password@prod.example.com:5432/myapp",
+    "REDIS_URL=redis://localhost:6379/0",
+    "SENTRY_AUTH_TOKEN=your_token_here"
+  ]
+}
