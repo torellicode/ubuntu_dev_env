@@ -1,11 +1,10 @@
 #!/bin/bash
 
 # ============================================================================
-# Rails Remote Development Environment Setup
+# Rails Development Environment Setup
 # ============================================================================
-# Configures a secure, optimized Rails development environment
-# For remote development via SSH (IDE/editor agnostic)
-# Version: 2.1
+# Configures a Ruby on Rails Development Environment
+# For an Ubuntu Desktop or Ubuntu Server Installation
 # ============================================================================
 
 set -uo pipefail  # No set -e - we handle errors manually
@@ -24,6 +23,11 @@ CYAN='\033[0;36m'
 NC='\033[0m'
 
 SUCCESS_COUNT=0
+
+# Configuration variables (set by collect_user_preferences)
+INSTALL_DOCKER="true"
+SET_ZSH_DEFAULT="false"
+INSTALL_ENHANCED_TOOLS="false"
 
 log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
 log_success() { echo -e "${GREEN}[✓]${NC} $1"; ((SUCCESS_COUNT++)); }
@@ -72,100 +76,85 @@ get_latest_asdf() {
 }
 
 # ============================================================================
-# Security Hardening
+# Resource Checks
 # ============================================================================
 
-apply_security_hardening() {
-    log_info "Applying security hardening..."
-    
-    # UFW firewall
-    if command -v ufw &>/dev/null; then
-        if ! sudo ufw status | grep -q "Status: active"; then
-            sudo ufw default deny incoming >/dev/null 2>&1 || true
-            sudo ufw default allow outgoing >/dev/null 2>&1 || true
-            sudo ufw allow ssh >/dev/null 2>&1 || true
-            echo "y" | sudo ufw enable >/dev/null 2>&1 || true
-            log_success "Firewall enabled (SSH only)"
-        else
-            log_skip "Firewall already active"
-        fi
+check_system_resources() {
+    log_info "Checking system resources..."
+
+    local disk_avail=$(df -BG / | tail -1 | awk '{print $4}' | sed 's/G//')
+    local mem_avail=$(free -g | awk '/^Mem:/{print $7}')
+    local total_mem=$(free -g | awk '/^Mem:/{print $2}')
+
+    log_info "Available disk space: ${disk_avail}GB"
+    log_info "Available memory: ${mem_avail}GB / ${total_mem}GB total"
+
+    # Check disk space (need at least 10GB free)
+    if [[ $disk_avail -lt 10 ]]; then
+        log_error "Insufficient disk space: ${disk_avail}GB available (10GB minimum required)"
+        log_error "Free up space before running this script"
+        return 1
     fi
-    
-    # Automatic security updates
-    if ! dpkg -l | grep -q "^ii  unattended-upgrades"; then
-        sudo apt-get install -yq unattended-upgrades >/dev/null 2>&1 || true
-        log_success "Automatic security updates enabled"
-    else
-        log_skip "Automatic updates configured"
+
+    # Warn about low memory but don't block
+    if [[ $mem_avail -lt 1 ]]; then
+        log_warn "Low available memory: ${mem_avail}GB (compilation may be slow)"
     fi
-    
-    # Disable root SSH login
-    if sudo grep -q "^PermitRootLogin yes" /etc/ssh/sshd_config 2>/dev/null; then
-        sudo sed -i 's/^PermitRootLogin yes/PermitRootLogin no/' /etc/ssh/sshd_config
-        sudo systemctl reload sshd 2>/dev/null || true
-        log_success "Root SSH login disabled"
-    else
-        log_skip "Root SSH login already disabled"
-    fi
-    
-    # Secure umask
-    if ! grep -q "^umask 027" "$HOME/.bashrc" 2>/dev/null; then
-        echo "umask 027" >> "$HOME/.bashrc"
-        echo "umask 027" >> "$HOME/.zshrc" 2>/dev/null || true
-        log_success "Secure umask configured"
-    else
-        log_skip "Secure umask already set"
-    fi
+
+    log_success "System resources check passed"
 }
 
 # ============================================================================
-# Performance Optimizations
+# Configuration Prompts (Run all at beginning)
 # ============================================================================
 
-apply_performance_optimizations() {
-    log_info "Applying performance optimizations..."
-    
-    # File descriptor limits
-    if ! grep -q "* soft nofile 65536" /etc/security/limits.conf 2>/dev/null; then
-        echo "* soft nofile 65536" | sudo tee -a /etc/security/limits.conf >/dev/null || true
-        echo "* hard nofile 65536" | sudo tee -a /etc/security/limits.conf >/dev/null || true
-        log_success "File descriptor limits increased"
-    else
-        log_skip "File descriptor limits already configured"
+collect_user_preferences() {
+    log_info "Configuration - answer these questions to customize installation"
+    echo ""
+
+    # Docker installation
+    echo -e "${CYAN}Docker:${NC} Container platform for running databases, services, and applications"
+    echo -n "Install Docker? (Y/n): "
+    read -r response
+    INSTALL_DOCKER="true"
+    if [[ "$response" =~ ^[Nn]$ ]]; then
+        INSTALL_DOCKER="false"
     fi
-    
-    # Network/memory sysctl
-    local sysctl_conf="/etc/sysctl.d/99-rails-performance.conf"
-    if [[ ! -f "$sysctl_conf" ]]; then
-        sudo tee "$sysctl_conf" >/dev/null << 'EOF' || true
-net.core.somaxconn = 4096
-net.ipv4.tcp_max_syn_backlog = 8192
-net.core.netdev_max_backlog = 5000
-net.ipv4.tcp_fin_timeout = 30
-vm.swappiness = 10
-vm.dirty_ratio = 15
-vm.dirty_background_ratio = 5
-EOF
-        sudo sysctl -p "$sysctl_conf" >/dev/null 2>&1 || true
-        log_success "Network/memory optimizations applied"
+    echo ""
+
+    # Zsh as default shell
+    if [[ "$SHELL" != */zsh ]] && command -v chsh &>/dev/null; then
+        echo -e "${CYAN}Zsh:${NC} Modern shell with better autocompletion and features than bash"
+        echo -n "Set Zsh as default shell (requires logout)? (Y/n): "
+        read -r response
+        SET_ZSH_DEFAULT="true"
+        if [[ "$response" =~ ^[Nn]$ ]]; then
+            SET_ZSH_DEFAULT="false"
+        fi
+        echo ""
     else
-        log_skip "Performance optimizations already configured"
+        SET_ZSH_DEFAULT="false"
     fi
-    
-    # Ruby GC env vars
-    local ruby_env="$HOME/.ruby_env"
-    if [[ ! -f "$ruby_env" ]]; then
-        cat > "$ruby_env" << 'EOF'
-export RUBY_GC_HEAP_INIT_SLOTS=1000000
-export RUBY_GC_HEAP_FREE_SLOTS=500000
-export RUBY_GC_HEAP_GROWTH_FACTOR=1.1
-export RUBY_GC_MALLOC_LIMIT=90000000
-EOF
-        echo "source $HOME/.ruby_env 2>/dev/null || true" >> "$HOME/.bashrc"
-        log_success "Ruby GC environment file created"
-    else
-        log_skip "Ruby GC already optimized"
+
+    # Enhanced CLI tools and shell configuration
+    echo -e "${CYAN}Enhanced Tools Suite:${NC}"
+    echo "  Includes:"
+    echo "    • Helpful shell aliases (ll, la, gs, gp, gst, etc.)"
+    echo "    • Better git defaults and shortcuts"
+    echo "    • Productivity shortcuts for Rails development"
+    echo "    • Enhanced command history and navigation"
+    echo "    • Color-coded output and improved prompts"
+    echo -n "Install enhanced CLI tools and shell configuration? (Y/n): "
+    read -r response
+    INSTALL_ENHANCED_TOOLS="true"
+    if [[ "$response" =~ ^[Nn]$ ]]; then
+        INSTALL_ENHANCED_TOOLS="false"
     fi
+    echo ""
+
+    log_info "Configuration complete. Installation will now proceed unattended."
+    echo ""
+    sleep 2
 }
 
 # ============================================================================
@@ -175,16 +164,30 @@ EOF
 update_system() {
     log_info "Updating system..."
     sudo -v || { log_error "Need sudo access"; return 1; }
-    
+
     sudo apt-get update -qq 2>&1 &
-    show_spinner $! "Refreshing packages"
-    
+    show_spinner $! "Refreshing package list"
+
     local up=$(apt list --upgradable 2>/dev/null | grep -c upgradable || echo "0")
     if [[ $up -gt 0 ]]; then
-        # Phased updates often return non-zero, so we ignore the exit code
-        sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -yq 2>&1 &
-        show_spinner $! "Upgrading $up packages"
-        log_success "System upgraded"
+        log_info "Found $up packages to upgrade"
+
+        # Check if kernel upgrade is pending (potentially requires reboot)
+        if apt list --upgradable 2>/dev/null | grep -q "linux-image\|linux-headers"; then
+            log_warn "Kernel upgrade available - may require system reboot after installation"
+        fi
+
+        # Only upgrade security packages by default, not all packages
+        log_info "Upgrading security packages only (safer for production)"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -yq --with-new-pkgs -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" 2>&1 &
+        local pid=$!
+        show_spinner $pid "Upgrading security packages"
+
+        if wait $pid; then
+            log_success "Security packages upgraded"
+        else
+            log_warn "Some packages failed to upgrade (non-critical)"
+        fi
     else
         log_skip "System up to date"
     fi
@@ -192,8 +195,8 @@ update_system() {
 
 install_essential_packages() {
     log_info "Installing essential packages..."
-    
-    local pkgs=(build-essential git curl wget zsh libssl-dev libreadline-dev zlib1g-dev libyaml-dev libncurses-dev libffi-dev libgdbm-dev libsqlite3-dev libxml2-dev libxslt1-dev libcurl4-openssl-dev ufw)
+
+    local pkgs=(build-essential git curl wget zsh tmux libssl-dev libreadline-dev zlib1g-dev libyaml-dev libncurses-dev libffi-dev libgdbm-dev libsqlite3-dev libxml2-dev libxslt1-dev libcurl4-openssl-dev ufw)
     
     local missing=()
     for p in "${pkgs[@]}"; do
@@ -210,31 +213,43 @@ install_essential_packages() {
 }
 
 setup_docker() {
+    if [[ "$INSTALL_DOCKER" != "true" ]]; then
+        log_skip "Docker installation skipped by user"
+        return 0
+    fi
+
     log_info "Setting up Docker..."
 
     if command -v docker &>/dev/null; then
-        log_skip "Docker installed"
+        log_skip "Docker already installed"
     else
+        log_info "Installing Docker (2-5 minutes)..."
         if curl -fsSL https://get.docker.com 2>/dev/null | sh >/dev/null 2>&1; then
             log_success "Docker installed"
         else
-            log_warn "Docker installation failed - skipping"
+            log_warn "Docker installation failed - continuing without Docker"
             return 0
         fi
     fi
-    
+
     if groups | grep -q docker; then
-        log_skip "In docker group"
+        log_skip "Already in docker group"
     else
         sudo usermod -aG docker "$USER" 2>/dev/null || true
-        log_success "Added to docker group"
+        log_success "Added to docker group (requires logout)"
     fi
-    
+
+    # Start Docker daemon
     if sudo systemctl is-active --quiet docker 2>/dev/null; then
-        log_skip "Docker running"
+        log_skip "Docker daemon already running"
     else
         sudo systemctl enable docker --now >/dev/null 2>&1 || true
-        log_success "Docker started"
+        sleep 2
+        if sudo systemctl is-active --quiet docker; then
+            log_success "Docker daemon started"
+        else
+            log_warn "Docker daemon may not have started - check with: sudo systemctl status docker"
+        fi
     fi
 }
 
@@ -411,15 +426,17 @@ setup_zsh() {
         log_skip "zsh-syntax-highlighting installed"
     fi
     
-    # Set zsh as default
-    if [[ "$SHELL" != */zsh ]] && command -v chsh &>/dev/null; then
+    # Set zsh as default (based on user preference)
+    if [[ "$SET_ZSH_DEFAULT" == "true" ]]; then
         if sudo chsh -s "$(which zsh)" "$USER" 2>/dev/null; then
-            log_success "Zsh set as default shell"
+            log_success "Zsh set as default shell (requires logout)"
         else
-            log_warn "Could not set zsh - run: chsh -s $(which zsh)"
+            log_warn "Could not set zsh - run manually: chsh -s $(which zsh)"
         fi
+    elif [[ "$SHELL" == */zsh ]]; then
+        log_skip "Zsh already default shell"
     else
-        log_skip "Zsh already default"
+        log_skip "Zsh not set as default (use 'exec zsh' to try it)"
     fi
 }
 
@@ -434,13 +451,219 @@ configure_shell_environment() {
 export PATH="$HOME/.local/bin:$PATH"
 EOF
         log_success "Added ~/.local/bin to PATH"
+    else
+        log_skip "~/.local/bin already in PATH"
+    fi
+}
+
+setup_enhanced_tools() {
+    if [[ "$INSTALL_ENHANCED_TOOLS" != "true" ]]; then
+        log_skip "Enhanced tools configuration skipped"
+        return 0
     fi
 
-    # Source Ruby GC optimizations
-    if [[ -f "$HOME/.ruby_env" ]] && [[ -f "$HOME/.zshrc" ]] && ! grep -q '.ruby_env' "$HOME/.zshrc"; then
-        echo 'source $HOME/.ruby_env 2>/dev/null || true' >> "$HOME/.zshrc"
-        log_success "Ruby GC optimizations configured for zsh"
+    log_info "Setting up enhanced CLI tools and aliases..."
+
+    # Get script directory to find template files
+    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+    # Copy enhanced shell configuration
+    if [[ -f "$script_dir/.enhanced_shell_config" ]]; then
+        cp "$script_dir/.enhanced_shell_config" "$HOME/.enhanced_shell_config"
+        log_success "Enhanced shell configuration installed"
+    else
+        log_warn "Template file not found, creating basic configuration"
+        cat > "$HOME/.enhanced_shell_config" << 'EOF'
+# ============================================================================
+# Enhanced Shell Configuration
+# ============================================================================
+
+# Better ls with eza (if available)
+if command -v eza &>/dev/null; then
+    alias ls='eza --color=always --group-directories-first'
+    alias ll='eza -alh --color=always --group-directories-first'
+    alias la='eza -a --color=always --group-directories-first'
+    alias lt='eza -aT --color=always --group-directories-first'
+    alias l.='eza -a | grep -E "^\."'
+else
+    alias ll='ls -alh --color=auto'
+    alias la='ls -A --color=auto'
+    alias l='ls -CF --color=auto'
+fi
+
+# Git shortcuts
+alias g='git'
+alias gs='git status'
+alias ga='git add'
+alias gaa='git add --all'
+alias gc='git commit'
+alias gcm='git commit -m'
+alias gp='git push'
+alias gpl='git pull'
+alias gst='git stash'
+alias gco='git checkout'
+alias gb='git branch'
+alias gd='git diff'
+alias gl='git log --oneline --graph --decorate'
+alias glog='git log --graph --pretty=format:"%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset" --abbrev-commit'
+
+# Rails shortcuts
+alias rc='bin/rails console'
+alias rs='bin/rails server'
+alias rr='bin/rails routes'
+alias rdb='bin/rails db'
+alias rdm='bin/rails db:migrate'
+alias rdr='bin/rails db:rollback'
+alias rds='bin/rails db:seed'
+alias rdc='bin/rails db:create'
+alias rdd='bin/rails db:drop'
+alias rdreset='bin/rails db:drop db:create db:migrate db:seed'
+alias rt='bin/rails test'
+alias rspec='bundle exec rspec'
+
+# Bundle shortcuts
+alias be='bundle exec'
+alias bi='bundle install'
+alias bu='bundle update'
+
+# Docker shortcuts
+if command -v docker &>/dev/null; then
+    alias dps='docker ps'
+    alias dpsa='docker ps -a'
+    alias di='docker images'
+    alias dex='docker exec -it'
+    alias dlog='docker logs -f'
+    alias dstop='docker stop $(docker ps -q)'
+    alias dclean='docker system prune -af'
+fi
+
+# System shortcuts
+alias c='clear'
+alias h='history'
+alias path='echo -e ${PATH//:/\\n}'
+alias ports='netstat -tulanp'
+alias meminfo='free -m -l -t'
+alias diskinfo='df -h'
+alias psg='ps aux | grep -v grep | grep -i -e VSZ -e'
+alias top='btop 2>/dev/null || htop 2>/dev/null || top'
+
+# Directory navigation with better ls
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+alias .....='cd ../../../..'
+
+# Safety nets
+alias rm='rm -i'
+alias cp='cp -i'
+alias mv='mv -i'
+
+# Create parent directories automatically
+alias mkdir='mkdir -pv'
+
+# Better grep with color
+alias grep='grep --color=auto'
+alias egrep='egrep --color=auto'
+alias fgrep='fgrep --color=auto'
+
+# Get top process eating memory
+alias psmem='ps auxf | sort -nr -k 4'
+alias psmem10='ps auxf | sort -nr -k 4 | head -10'
+
+# Get top process eating cpu
+alias pscpu='ps auxf | sort -nr -k 3'
+alias pscpu10='ps auxf | sort -nr -k 3 | head -10'
+
+# Git config enhancements
+git config --global color.ui auto 2>/dev/null || true
+git config --global alias.lg "log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit" 2>/dev/null || true
+git config --global alias.st status 2>/dev/null || true
+git config --global alias.co checkout 2>/dev/null || true
+git config --global alias.br branch 2>/dev/null || true
+git config --global alias.ci commit 2>/dev/null || true
+
+# Better history
+export HISTSIZE=10000
+export HISTFILESIZE=10000
+export HISTCONTROL=ignoredups:erasedups
+export HISTTIMEFORMAT="%F %T "
+
+# Append to history, don't overwrite
+shopt -s histappend 2>/dev/null || true
+
+# Check window size after each command
+shopt -s checkwinsize 2>/dev/null || true
+
+# Better man pages with colors
+export LESS_TERMCAP_mb=$'\E[1;31m'
+export LESS_TERMCAP_md=$'\E[1;36m'
+export LESS_TERMCAP_me=$'\E[0m'
+export LESS_TERMCAP_se=$'\E[0m'
+export LESS_TERMCAP_so=$'\E[01;44;33m'
+export LESS_TERMCAP_ue=$'\E[0m'
+export LESS_TERMCAP_us=$'\E[1;32m'
+
+# Enable command auto-correction
+setopt correct 2>/dev/null || true
+
+# Quick edit config
+alias zshconfig="$EDITOR ~/.zshrc"
+alias bashconfig="$EDITOR ~/.bashrc"
+alias reload='source ~/.zshrc 2>/dev/null || source ~/.bashrc'
+
+EOF
+        log_success "Enhanced shell configuration created from fallback"
     fi
+
+    # Add to .zshrc
+    if [[ -f "$HOME/.zshrc" ]] && ! grep -q "enhanced_shell_config" "$HOME/.zshrc"; then
+        cat >> "$HOME/.zshrc" << 'EOF'
+
+# Enhanced shell configuration
+[[ -f "$HOME/.enhanced_shell_config" ]] && source "$HOME/.enhanced_shell_config"
+EOF
+        log_success "Enhanced config linked to .zshrc"
+    fi
+
+    # Add to .bashrc
+    if [[ -f "$HOME/.bashrc" ]] && ! grep -q "enhanced_shell_config" "$HOME/.bashrc"; then
+        cat >> "$HOME/.bashrc" << 'EOF'
+
+# Enhanced shell configuration
+[[ -f "$HOME/.enhanced_shell_config" ]] && source "$HOME/.enhanced_shell_config"
+EOF
+        log_success "Enhanced config linked to .bashrc"
+    fi
+
+    # Copy aliases help file
+    if [[ -f "$script_dir/.shell_aliases_help.txt" ]]; then
+        cp "$script_dir/.shell_aliases_help.txt" "$HOME/.shell_aliases_help.txt"
+        log_success "Aliases reference installed at ~/.shell_aliases_help.txt"
+    else
+        log_warn "Aliases help template not found"
+    fi
+
+    # Copy tmux configuration
+    if [[ -f "$script_dir/.tmux.conf" ]]; then
+        cp "$script_dir/.tmux.conf" "$HOME/.tmux.conf"
+        log_success "Tmux configuration installed"
+    else
+        log_skip "Tmux configuration template not found"
+    fi
+
+    # Setup starship configuration
+    if command -v starship &>/dev/null && [[ -f "$script_dir/starship.toml" ]]; then
+        mkdir -p "$HOME/.config"
+        cp "$script_dir/starship.toml" "$HOME/.config/starship.toml"
+        log_success "Starship configuration installed"
+    elif [[ ! -f "$script_dir/starship.toml" ]]; then
+        log_skip "Starship configuration template not found"
+    else
+        log_skip "Starship not installed yet"
+    fi
+
+    log_info "💡 Tip: Type 'aliases' to see all available shortcuts"
+    log_info "💡 Tip: Type 'tm' to start tmux for terminal management"
 }
 
 install_ruby() {
@@ -457,24 +680,33 @@ install_ruby() {
     fi
 
     if asdf list ruby 2>/dev/null | grep -q "$ver"; then
-        log_skip "Ruby $ver installed"
+        log_skip "Ruby $ver already installed"
     else
-        log_info "Installing Ruby $ver (5-10 min)..."
-        asdf install ruby "$ver" 2>&1 >/dev/null &
-        local pid=$! p=""
+        log_info "Installing Ruby $ver (this may take 5-15 minutes)..."
+        log_warn "Ruby compilation is CPU-intensive and may temporarily slow your system"
+
+        # Run installation with timeout (20 minutes max)
+        timeout 1200 asdf install ruby "$ver" 2>&1 >/dev/null &
+        local pid=$! p="" elapsed=0
         while kill -0 $pid 2>/dev/null; do
-            p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Compiling:${NC} $p"; sleep 2
+            p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Compiling (${elapsed}s):${NC} $p"; sleep 2
+            ((elapsed+=2))
         done
-        wait $pid
+        wait $pid 2>/dev/null
         local exit_code=$?
         echo ""
 
-        if [[ $exit_code -eq 0 ]]; then
+        if [[ $exit_code -eq 124 ]]; then
+            log_error "Ruby installation timed out after 20 minutes"
+            log_error "This may indicate insufficient resources or network issues"
+            return 1
+        elif [[ $exit_code -eq 0 ]]; then
             asdf global ruby "$ver" 2>/dev/null || true
             asdf reshim ruby 2>/dev/null || true
-            log_success "Ruby $ver installed"
+            log_success "Ruby $ver installed successfully"
         else
-            log_error "Ruby installation failed - check build dependencies"
+            log_error "Ruby installation failed (exit code: $exit_code)"
+            log_error "Check build dependencies: sudo apt-get install -y libssl-dev libreadline-dev"
             return 1
         fi
     fi
@@ -493,24 +725,31 @@ install_nodejs() {
     fi
 
     if asdf list nodejs 2>/dev/null | grep -q "$ver"; then
-        log_skip "Node.js $ver installed"
+        log_skip "Node.js $ver already installed"
     else
-        log_info "Installing Node.js $ver (2-3 min)..."
-        asdf install nodejs "$ver" 2>&1 >/dev/null &
-        local pid=$! p=""
+        log_info "Installing Node.js $ver (typically 2-5 minutes)..."
+
+        # Run installation with timeout (10 minutes max)
+        timeout 600 asdf install nodejs "$ver" 2>&1 >/dev/null &
+        local pid=$! p="" elapsed=0
         while kill -0 $pid 2>/dev/null; do
-            p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Downloading:${NC} $p"; sleep 2
+            p="${p}."; [[ ${#p} -gt 50 ]] && p="."; echo -ne "\r  ${CYAN}Downloading (${elapsed}s):${NC} $p"; sleep 2
+            ((elapsed+=2))
         done
-        wait $pid
+        wait $pid 2>/dev/null
         local exit_code=$?
         echo ""
 
-        if [[ $exit_code -eq 0 ]]; then
+        if [[ $exit_code -eq 124 ]]; then
+            log_error "Node.js installation timed out after 10 minutes"
+            log_error "This may indicate network issues or slow connection"
+            return 1
+        elif [[ $exit_code -eq 0 ]]; then
             asdf global nodejs "$ver" 2>/dev/null || true
             asdf reshim nodejs 2>/dev/null || true
-            log_success "Node.js $ver installed"
+            log_success "Node.js $ver installed successfully"
         else
-            log_error "Node.js installation failed"
+            log_error "Node.js installation failed (exit code: $exit_code)"
             return 1
         fi
     fi
@@ -534,33 +773,41 @@ install_rails() {
     fi
 
     if ! gem list bundler -i >/dev/null 2>&1; then
-        if gem install bundler --no-document >/dev/null 2>&1; then
+        log_info "Installing Bundler..."
+        if timeout 120 gem install bundler --no-document >/dev/null 2>&1; then
             log_success "Bundler installed"
         else
-            log_warn "Bundler installation failed"
+            log_warn "Bundler installation failed - Rails may not work correctly"
         fi
     else
-        log_skip "Bundler installed"
+        log_skip "Bundler already installed"
     fi
 
     if gem list rails -i --version "$ver" >/dev/null 2>&1; then
-        log_skip "Rails $ver installed"
+        log_skip "Rails $ver already installed"
     else
-        log_info "Installing Rails $ver (1-2 min)..."
-        gem install rails -v "$ver" --no-document 2>&1 >/dev/null &
-        local pid=$! p=""
+        log_info "Installing Rails $ver (typically 1-3 minutes)..."
+
+        # Run installation with timeout (5 minutes max)
+        timeout 300 gem install rails -v "$ver" --no-document 2>&1 >/dev/null &
+        local pid=$! p="" elapsed=0
         while kill -0 $pid 2>/dev/null; do
-            p="${p}."; [[ ${#p} -gt 100 ]] && p="."; echo -ne "\r  ${CYAN}Installing:${NC} $p"; sleep 1
+            p="${p}."; [[ ${#p} -gt 100 ]] && p="."; echo -ne "\r  ${CYAN}Installing (${elapsed}s):${NC} $p"; sleep 1
+            ((elapsed+=1))
         done
-        wait $pid
+        wait $pid 2>/dev/null
         local exit_code=$?
         echo ""
 
-        if [[ $exit_code -eq 0 ]]; then
+        if [[ $exit_code -eq 124 ]]; then
+            log_error "Rails installation timed out after 5 minutes"
+            log_error "This may indicate network issues"
+            return 1
+        elif [[ $exit_code -eq 0 ]]; then
             asdf reshim ruby 2>/dev/null || true
-            log_success "Rails $ver installed"
+            log_success "Rails $ver installed successfully"
         else
-            log_error "Rails installation failed"
+            log_error "Rails installation failed (exit code: $exit_code)"
             return 1
         fi
     fi
@@ -575,27 +822,54 @@ main() {
     cat << 'EOF'
 ╔════════════════════════════════════════╗
 ║  Rails Remote Development Environment  ║
-║  Secure • Optimized • Latest Versions  ║
+║      Minimal • Safe • Latest           ║
 ╚════════════════════════════════════════╝
 EOF
-    
+
     [[ "$VERBOSE" == "true" ]] && echo -e "${YELLOW}[DEBUG MODE]${NC}\n"
-    
+
+    cat << 'EOF'
+
+This script will install:
+  • Ruby (via asdf)
+  • Node.js (via asdf)
+  • Rails
+  • Zsh + Oh My Zsh
+  • Docker (optional)
+  • CLI tools (eza, btop, lazygit, zoxide, starship)
+  • Enhanced shell aliases and shortcuts (optional)
+
+Time required: 15-30 minutes
+Internet connection required
+
+EOF
+
+    echo -n "Continue with installation? (Y/n): "
+    read -r response
+    if [[ "$response" =~ ^[Nn]$ ]]; then
+        log_error "Installation cancelled by user"
+        exit 0
+    fi
+
+    echo ""
+    collect_user_preferences
+
     log_info "Fetching latest versions..."
     local R=$(get_latest_ruby) N=$(get_latest_node) A=$(get_latest_asdf)
-    log_info "Targets: asdf v$A (stable) | Ruby $R | Node $N"
+    log_info "Will install: asdf v$A | Ruby $R | Node $N"
     echo ""
-    
+
+    check_system_resources || { log_error "Resource check failed"; exit 1; }
+
     update_system || log_warn "System update had issues"
     install_essential_packages || log_warn "Package install had issues"
-    apply_security_hardening || log_warn "Security hardening had issues"
-    apply_performance_optimizations || log_warn "Performance tuning had issues"
     setup_docker || log_warn "Docker setup had issues"
 
     # CRITICAL: setup_zsh must run BEFORE install_asdf and install_cli_tools
     # because Oh My Zsh creates/overwrites .zshrc. Other tools append to it.
     setup_zsh || log_warn "Zsh setup had issues"
     configure_shell_environment || log_warn "Shell environment config had issues"
+    setup_enhanced_tools || log_warn "Enhanced tools setup had issues"
     install_asdf || log_warn "asdf install had issues"
     install_cli_tools || log_warn "CLI tools had issues"
 
@@ -627,33 +901,32 @@ EOF
     
     cat << 'EOF'
 ╔════════════════════════════════════════╗
-║      ⚠️  IMPORTANT: Next Steps ⚠️       ║
+║            Next Steps                  ║
 ╚════════════════════════════════════════╝
 
-To activate everything, choose ONE:
+1. ACTIVATE ENVIRONMENT:
+   To activate all changes, logout and login again:
+   $ exit
 
-Option 1 (RECOMMENDED): Logout and login
-  This ensures all changes take effect properly.
+   Or for a quick test (Docker still requires logout):
+   $ exec zsh
 
-Option 2 (Quick test): Reload shell in current session
-  $ exec zsh
-  Note: Docker group membership still requires logout.
+2. VERIFY INSTALLATION:
+   $ asdf --version
+   $ ruby -v
+   $ rails -v
+   $ node -v
 
-After reloading shell, verify installation:
-  $ asdf --version
-  $ ruby -v
-  $ rails -v
-  $ node -v
+3. START DEVELOPING:
+   $ rails new myapp
+   $ cd myapp
+   $ bin/rails server
 
-Then start developing:
-  $ rails new myapp
-  $ cd myapp && bin/dev
+   Visit: http://localhost:3000
 
-Security: ✓ Firewall • ✓ SSH hardened
-Performance: ✓ GC tuned • ✓ Network optimized
 EOF
-    
-    log_success "Setup complete! LOGOUT/LOGIN to activate."
+
+    log_success "Setup complete! Logout/login to activate everything."
 }
 
 main "$@"

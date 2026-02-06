@@ -1,0 +1,187 @@
+# ============================================================================
+# Enhanced Shell Configuration
+# Clean, organized, and productive CLI experience
+# ============================================================================
+
+# Better ls with eza (if available)
+if command -v eza &>/dev/null; then
+    alias ls='eza --color=always --group-directories-first --icons'
+    alias ll='eza -alh --color=always --group-directories-first --icons'
+    alias la='eza -a --color=always --group-directories-first --icons'
+    alias lt='eza -aT --color=always --group-directories-first --icons --level=2'
+    alias l.='eza -a | grep -E "^\."'
+else
+    alias ll='ls -alh --color=auto'
+    alias la='ls -A --color=auto'
+    alias l='ls -CF --color=auto'
+fi
+
+# Git shortcuts
+alias g='git'
+alias gs='git status'
+alias ga='git add'
+alias gaa='git add --all'
+alias gc='git commit'
+alias gcm='git commit -m'
+alias gp='git push'
+alias gpl='git pull'
+alias gst='git stash'
+alias gco='git checkout'
+alias gb='git branch'
+alias gd='git diff'
+alias gl='git log --oneline --graph --decorate'
+alias glog='git log --graph --pretty=format:"%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset" --abbrev-commit'
+
+# Rails shortcuts
+alias rc='bin/rails console'
+alias rs='bin/rails server'
+alias rr='bin/rails routes'
+alias rdb='bin/rails db'
+alias rdm='bin/rails db:migrate'
+alias rdr='bin/rails db:rollback'
+alias rds='bin/rails db:seed'
+alias rdc='bin/rails db:create'
+alias rdd='bin/rails db:drop'
+alias rdreset='bin/rails db:drop db:create db:migrate db:seed'
+alias rt='bin/rails test'
+alias rspec='bundle exec rspec'
+
+# Bundle shortcuts
+alias be='bundle exec'
+alias bi='bundle install'
+alias bu='bundle update'
+
+# Docker shortcuts
+if command -v docker &>/dev/null; then
+    alias dps='docker ps --format "table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Ports}}"'
+    alias dpsa='docker ps -a --format "table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Ports}}"'
+    alias di='docker images'
+    alias dex='docker exec -it'
+    alias dlog='docker logs -f'
+    alias dstop='docker stop $(docker ps -q)'
+    alias dclean='docker system prune -af'
+    alias dc='docker compose'
+    alias dcu='docker compose up -d'
+    alias dcd='docker compose down'
+fi
+
+# Tmux shortcuts
+if command -v tmux &>/dev/null; then
+    alias tm='tmux'
+    alias tma='tmux attach -t'
+    alias tmn='tmux new -s'
+    alias tml='tmux list-sessions'
+    alias tmk='tmux kill-session -t'
+fi
+
+# System shortcuts
+alias c='clear'
+alias h='history'
+alias path='echo -e ${PATH//:/\\n}'
+alias ports='netstat -tulanp 2>/dev/null || ss -tulanp'
+alias meminfo='free -m -l -t'
+alias diskinfo='df -h'
+alias psg='ps aux | grep -v grep | grep -i -e VSZ -e'
+alias top='btop 2>/dev/null || htop 2>/dev/null || top'
+
+# Directory navigation
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+alias .....='cd ../../../..'
+alias ~='cd ~'
+alias -- -='cd -'
+
+# Safety nets
+alias rm='rm -i'
+alias cp='cp -i'
+alias mv='mv -i'
+
+# Create parent directories automatically
+alias mkdir='mkdir -pv'
+
+# Better grep with color
+alias grep='grep --color=auto'
+alias egrep='egrep --color=auto'
+alias fgrep='fgrep --color=auto'
+
+# Get top process eating memory
+alias psmem='ps auxf | sort -nr -k 4'
+alias psmem10='ps auxf | sort -nr -k 4 | head -10'
+
+# Get top process eating cpu
+alias pscpu='ps auxf | sort -nr -k 3'
+alias pscpu10='ps auxf | sort -nr -k 3 | head -10'
+
+# Quick file operations
+alias wget='wget -c'  # Resume downloads by default
+alias df='df -h'      # Human readable
+alias du='du -h'      # Human readable
+alias free='free -h'  # Human readable
+
+# Git config enhancements
+git config --global color.ui auto 2>/dev/null || true
+git config --global alias.lg "log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit" 2>/dev/null || true
+git config --global alias.st status 2>/dev/null || true
+git config --global alias.co checkout 2>/dev/null || true
+git config --global alias.br branch 2>/dev/null || true
+git config --global alias.ci commit 2>/dev/null || true
+
+# Better history
+export HISTSIZE=10000
+export HISTFILESIZE=10000
+export HISTCONTROL=ignoredups:erasedups
+export HISTTIMEFORMAT="%F %T "
+
+# Append to history, don't overwrite
+shopt -s histappend 2>/dev/null || true
+
+# Check window size after each command
+shopt -s checkwinsize 2>/dev/null || true
+
+# Better man pages with colors
+export LESS_TERMCAP_mb=$'\E[1;31m'     # begin bold
+export LESS_TERMCAP_md=$'\E[1;36m'     # begin blink
+export LESS_TERMCAP_me=$'\E[0m'        # reset bold/blink
+export LESS_TERMCAP_se=$'\E[0m'        # reset reverse video
+export LESS_TERMCAP_so=$'\E[01;44;33m' # begin reverse video
+export LESS_TERMCAP_ue=$'\E[0m'        # reset underline
+export LESS_TERMCAP_us=$'\E[1;32m'     # begin underline
+
+# Enable command auto-correction (zsh)
+setopt correct 2>/dev/null || true
+
+# Quick edit config
+alias zshconfig="${EDITOR:-nano} ~/.zshrc"
+alias bashconfig="${EDITOR:-nano} ~/.bashrc"
+alias tmuxconfig="${EDITOR:-nano} ~/.tmux.conf"
+alias reload='source ~/.zshrc 2>/dev/null || source ~/.bashrc'
+
+# Helpful functions
+mkcd() { mkdir -p "$1" && cd "$1"; }
+extract() {
+    if [ -f "$1" ]; then
+        case "$1" in
+            *.tar.bz2)   tar xjf "$1"     ;;
+            *.tar.gz)    tar xzf "$1"     ;;
+            *.bz2)       bunzip2 "$1"     ;;
+            *.rar)       unrar x "$1"     ;;
+            *.gz)        gunzip "$1"      ;;
+            *.tar)       tar xf "$1"      ;;
+            *.tbz2)      tar xjf "$1"     ;;
+            *.tgz)       tar xzf "$1"     ;;
+            *.zip)       unzip "$1"       ;;
+            *.Z)         uncompress "$1"  ;;
+            *.7z)        7z x "$1"        ;;
+            *)           echo "'$1' cannot be extracted via extract()" ;;
+        esac
+    else
+        echo "'$1' is not a valid file"
+    fi
+}
+
+# Display welcome message
+if [ -f "$HOME/.shell_aliases_help.txt" ]; then
+    echo -e "\n\033[1;36m💡 Tip:\033[0m Type 'aliases' to see all available shortcuts\n"
+    alias aliases='cat ~/.shell_aliases_help.txt'
+fi

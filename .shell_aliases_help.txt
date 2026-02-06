@@ -1,0 +1,95 @@
+═══════════════════════════════════════════════════════════════
+          Enhanced Shell Aliases & Commands Reference
+═══════════════════════════════════════════════════════════════
+
+📁 FILE SYSTEM
+──────────────────────────────────────────────────────────────
+  ll        Detailed list with icons and colors
+  la        List all files including hidden
+  lt        List as tree structure (2 levels)
+  ..        Go up one directory
+  ...       Go up two directories
+  mkcd      Create directory and cd into it
+
+🔧 GIT SHORTCUTS
+──────────────────────────────────────────────────────────────
+  gs        git status
+  ga        git add <file>
+  gaa       git add --all
+  gc        git commit
+  gcm       git commit -m "message"
+  gp        git push
+  gpl       git pull
+  gco       git checkout <branch>
+  gb        git branch
+  gd        git diff
+  gl        git log (pretty, one-line)
+  glog      git log (detailed graph)
+
+🚂 RAILS DEVELOPMENT
+──────────────────────────────────────────────────────────────
+  rc        bin/rails console
+  rs        bin/rails server
+  rr        bin/rails routes
+  rdm       bin/rails db:migrate
+  rdr       bin/rails db:rollback
+  rds       bin/rails db:seed
+  rdc       bin/rails db:create
+  rdd       bin/rails db:drop
+  rdreset   Complete DB reset (drop, create, migrate, seed)
+  rt        bin/rails test
+  rspec     bundle exec rspec
+
+📦 BUNDLE SHORTCUTS
+──────────────────────────────────────────────────────────────
+  be        bundle exec
+  bi        bundle install
+  bu        bundle update
+
+🐳 DOCKER SHORTCUTS
+──────────────────────────────────────────────────────────────
+  dps       docker ps (formatted)
+  dpsa      docker ps -a (all containers)
+  di        docker images
+  dex       docker exec -it <container>
+  dlog      docker logs -f <container>
+  dstop     Stop all running containers
+  dclean    Clean up Docker system
+  dc        docker compose
+  dcu       docker compose up -d
+  dcd       docker compose down
+
+🖥️  TMUX SHORTCUTS
+──────────────────────────────────────────────────────────────
+  tm        Start tmux
+  tma       Attach to session
+  tmn       New session with name
+  tml       List all sessions
+  tmk       Kill session
+
+⚙️  SYSTEM UTILITIES
+──────────────────────────────────────────────────────────────
+  c         Clear screen
+  top       Better top (btop/htop if available)
+  meminfo   Memory usage information
+  diskinfo  Disk usage information
+  ports     Show listening ports
+  psmem10   Top 10 processes by memory
+  pscpu10   Top 10 processes by CPU
+
+🛠️  HELPFUL FUNCTIONS
+──────────────────────────────────────────────────────────────
+  mkcd      Create directory and cd into it
+  extract   Extract any archive format
+  aliases   Show this help file
+
+⚡ QUICK CONFIGS
+──────────────────────────────────────────────────────────────
+  zshconfig    Edit ~/.zshrc
+  bashconfig   Edit ~/.bashrc
+  tmuxconfig   Edit ~/.tmux.conf
+  reload       Reload shell configuration
+
+═══════════════════════════════════════════════════════════════
+💡 Pro Tip: All commands support tab completion!
+═══════════════════════════════════════════════════════════════
